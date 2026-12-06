@@ -2,6 +2,16 @@
 
 FanControl plugin for the GIGABYTE AORUS WATERFORCE X II liquid coolers. It reads fan and pump RPM and controls both from FanControl, without GIGABYTE Control Center. Developed and tested on a 360 ICE (firmware 2.0). It targets the X II only.
 
+## Why this plugin exists
+
+Gigabyte's own software, GIGABYTE Control Center (GCC), is one of very few ways to control the X II's fans and pump, and in the author's experience it is in poor shape: it crashes constantly, and the author decided to stop running it. This plugin moves fan and pump control into FanControl, which most people already use for the rest of the case, so the cooler follows the same CPU-temperature curves and needs no vendor software running.
+
+## How it looks
+
+After the first start the plugin adds two control cards, paired with the cooler's RPM sensors, and seven ready-made curves. Pick a curve on each card, or switch a card to manual and set a value.
+
+![FanControl with the Radiator Fan Target and Pump RPM Target cards and the seven Waterforce X II curves](docs/images/fancontrol-cards.png)
+
 ## What it does
 
 - Registers fan and pump RPM sensors and two control sensors, paired to them: **Radiator Fan Target** and **Pump Preset**.
