@@ -2,28 +2,8 @@ using FanControl.GigabyteWaterforce.Protocol;
 using FanControl.GigabyteWaterforce.Telemetry;
 using FanControl.GigabyteWaterforce.Transport;
 
-internal static class RemainingControlTest
+internal static class RestorationObserver
 {
-    public static void EnsureLiveAllowed() => throw new NotSupportedException(
-        "Remaining fan group is blocked after the captured 947-RPM abort at2400. No automatic retry or pump continuation; review the transition before another fan group.");
-
-    public static void Run(X2Session session, X2Configuration original, FanControlIpcReader cpu,
-        CancellationToken cancellation, Action<object> record, Action checkObserver)
-    {
-        EnsureLiveAllowed();
-        CoolingTestSafety.ValidateOriginal(original);
-        foreach (int target in new[] { 2000, 2400 })
-        {
-            record(new { kind = "remaining-group-phase", timestamp = DateTimeOffset.UtcNow, phase = "fan", targetRpm = target });
-            FanTest.RunReviewedHigherPoint(session, original, cpu, cancellation, record, target, checkObserver);
-            ObserveRestoration(session, original, cpu, cancellation, record, checkObserver);
-        }
-        record(new { kind = "remaining-group-phase", timestamp = DateTimeOffset.UtcNow, phase = "pump-turbo" });
-        PumpTest.Run(session, original, cpu, cancellation, record, checkObserver, requireSettledResponse: true);
-        ObserveRestoration(session, original, cpu, cancellation, record, checkObserver);
-        record(new { kind = "remaining-group-complete", timestamp = DateTimeOffset.UtcNow });
-    }
-
     internal static void ObserveRestoration(X2Session session, X2Configuration original, FanControlIpcReader cpu,
         CancellationToken cancellation, Action<object> record, Action checkObserver)
     {

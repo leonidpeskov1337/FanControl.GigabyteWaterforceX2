@@ -6,7 +6,7 @@ public sealed record X2PresetDefinition(string Name, CoolingChannel Channel, boo
 
 public static class X2PresetPlan
 {
-    // Facts from the pinned protocol reference; see docs/waterforce-x2-presets.md.
+    // Facts from the pinned protocol reference; see docs/design.md.
     // No packet serialization, transport, or installed-control behavior is changed here.
     public static IReadOnlyList<X2PresetDefinition> Presets { get; } = Array.AsReadOnly(new[]
     {

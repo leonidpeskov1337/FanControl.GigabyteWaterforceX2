@@ -187,7 +187,7 @@ internal static class PluginTargetInterfaceTest
                 session.WriteCoolingBatch(new(2,0),WaterforceX2Protocol.SetTargetMode(new(2,0),CoolingChannel.Fan,original.FanMode),WaterforceX2Protocol.SetCurve(new(2,0),CoolingChannel.Fan,original.FanCurve),
                     WaterforceX2Protocol.SetTargetMode(new(2,0),CoolingChannel.Pump,original.PumpMode),WaterforceX2Protocol.SetCurve(new(2,0),CoolingChannel.Pump,original.PumpCurve));
                 restored=session.ReadConfiguration();
-                RemainingControlTest.ObserveRestoration(session,original,cpu,cancellation,record,()=>X2BenchObserver.RequirePaused(benchToken));
+                RestorationObserver.ObserveRestoration(session,original,cpu,cancellation,record,()=>X2BenchObserver.RequirePaused(benchToken));
             }
             CoolingTestSafety.ValidateOriginal(restored);
             record(new { kind = "plugin-target-interface-final-configuration", timestamp = DateTimeOffset.UtcNow, restored = true, configuration = restored });

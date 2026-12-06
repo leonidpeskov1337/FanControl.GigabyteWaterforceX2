@@ -3,7 +3,6 @@ obj/
 *.user
 .vs/
 .claude/
-PROGRESS.md
 .research/
 TestResults/
 /DiagnosticTool/*.jsonl
