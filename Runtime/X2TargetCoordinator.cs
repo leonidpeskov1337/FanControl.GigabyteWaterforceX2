@@ -21,6 +21,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private readonly Action _conflictCheck;
     private readonly Action<string>? _trace;
     private readonly TimeProvider _clock;
+    private readonly double _fanScale, _pumpScale;
     private readonly long _created;
     private float? _fanInput, _pumpInput;
     private long _revision;
@@ -45,8 +46,11 @@ internal sealed class X2TargetCoordinator : IX2Controls
     public CoolingMode? ObservedFanMode => Volatile.Read(ref _observed)?.Fan;
     public CoolingMode? ObservedPumpMode => Volatile.Read(ref _observed)?.Pump;
     public X2TargetCoordinator(X2Session session, X2Configuration original, Func<CancellationToken, CpuSnapshot> readCpu,
-        TimeProvider? clock = null, Action? conflictCheck = null, Action<string>? trace = null, X2Configuration? restoreBaseline = null)
+        TimeProvider? clock = null, Action? conflictCheck = null, Action<string>? trace = null, X2Configuration? restoreBaseline = null,
+        double fanScale = 1.0, double pumpScale = 1.0)
     {
+        if (!(fanScale is >= 0.8 and <= 1.25) || !(pumpScale is >= 0.8 and <= 1.25)) throw new ArgumentOutOfRangeException(nameof(fanScale), "Scales must be between 0.8 and 1.25.");
+        _fanScale = fanScale; _pumpScale = pumpScale;
         _session = session; _clock = clock ?? TimeProvider.System; _created = _clock.GetTimestamp();
         _runtime = new(session, original, _clock, restoreBaseline); _readCpu = readCpu;
         var baseline = restoreBaseline ?? original;
@@ -81,6 +85,10 @@ internal sealed class X2TargetCoordinator : IX2Controls
     }
     public static int FanTarget(float percent) => percent <= 0 ? 0 : Math.Clamp((int)Math.Round(percent * 24 / 25) * 25, 1000, 2400);
     public static int PumpTarget(float percent) => Math.Clamp((int)Math.Round((2500 + percent * 5) / 25) * 25, 2500, 3000);
+    // The scale compensates a steady reading offset: the cooler reports scale x the request, so ask for target / scale.
+    // Requests stay inside the verified ranges, so a scale cannot push the pump below 2500 or the fan outside 1000..2400.
+    private int ScaleFan(int target) => target == 0 || _fanScale == 1.0 ? target : Math.Clamp((int)Math.Round(target / _fanScale / 25) * 25, 1000, 2400);
+    private int ScalePump(int target) => _pumpScale == 1.0 ? target : Math.Clamp((int)Math.Round(target / _pumpScale / 25) * 25, 2500, 3000);
     private void Observe(CancellationToken token)
     {
         var modes = WaterforceX2Protocol.ParseModes(_session.Query(0xDD, cancellation: token));
@@ -156,7 +164,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
                 if (next > 0)
                     next = !_fanWritten.HasValue || stopped ? 1500 : Math.Clamp(next, Math.Max(1000, _fanWritten.Value - 500), Math.Min(2400, _fanWritten.Value + 500));
                 bool wasStopped = stopped || rpm.Fan < 750;
-                if (_runtime.SetFan(next, cancellation))
+                if (_runtime.SetFan(ScaleFan(next), cancellation))
                 {
                     _fanWritten = next; _fanAt = _clock.GetTimestamp(); _fanGood = _fanBad = 0; _fanConfirmed = false; _startingFromZero = wasStopped;
                     float shown = next == fanTarget ? fan!.Value : next / 24f;
@@ -170,7 +178,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
                 int target = PumpTarget(pump.Value);
                 bool pumpSmall = _pumpWritten.HasValue && target is not (2500 or 3000)
                     && (Math.Abs(target - _pumpWritten.Value) < DeadbandRpm || _clock.GetElapsedTime(_pumpAt) < MinWriteInterval);
-                if (target != _pumpWritten && !pumpSmall && _runtime.SetPump(target, cancellation))
+                if (target != _pumpWritten && !pumpSmall && _runtime.SetPump(ScalePump(target), cancellation))
                 {
                     _pumpWritten = target; _pumpAt = _clock.GetTimestamp(); _pumpGood = _pumpBad = 0; _pumpConfirmed = false;
                     Volatile.Write(ref _display, _display with { Pump = pump }); _trace?.Invoke($"Pump nominal target{target} RPM."); return;
