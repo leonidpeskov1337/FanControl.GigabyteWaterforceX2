@@ -131,6 +131,7 @@ public sealed class WaterforceX2Device : IWaterforceDevice
             var controls = Volatile.Read(ref _controls);
             controls?.Tick(rpm, cancellation);
             if (controls?.Faulted is true) { _controlFaulted = true; _controlFaultError = controls.Error; }
+            else if (_controlFaulted && controls is { Error: null }) { _controlFaulted = false; _controlFaultError = null; } // the governor recovered from a transient fault
             LastError = _controlFaultError ?? controls?.Error ?? (rpm.Pump == 0 ? "Pump reported zero RPM; check cooling immediately." : null);
             return true;
         }
