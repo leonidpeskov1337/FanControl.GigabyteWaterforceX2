@@ -14,25 +14,11 @@ After the first start the plugin adds two control cards, paired with the cooler'
 
 ## What it does
 
-- Registers fan and pump RPM sensors and two control sensors, paired to them: **Radiator Fan Target** and **Pump Preset**.
-- Fan: 0 % stops the fans, otherwise 1000–2400 RPM (percent × 24).
-- Pump: 0–100 % maps to 2500–3000 RPM. 0 % means 2500, never stopped.
-- On first load a setup companion adds seven curves to FanControl (fans: Zero RPM, Quiet, Balanced, Turbo; pump: Quiet, Balanced, Turbo), pairs the sensors, selects fans Quiet / pump Balanced, and restarts FanControl once after backing up the profile.
-- Zero RPM stops the fans below 65 °C and requests 1000 RPM from 65 °C.
-- The CPU temperature is read from FanControl. A bad reading, CPU ≥ 85 °C or an RPM mismatch hands the cooler back to its native Turbo. On exit the original modes and curves are restored.
+- Reads fan and pump RPM and exposes two control cards, **Radiator Fan Target** and **Pump RPM Target**, paired with those RPM sensors.
+- Adds seven ready-made curves on first start (see [Presets and controls](#presets-and-controls)); one automatic FanControl restart, after a profile backup.
+- Takes the CPU temperature from FanControl. A bad reading, CPU ≥ 85 °C or an RPM mismatch hands the cooler back to its native Turbo; on exit the original modes and curves are restored.
 
-Details: [design](docs/design.md), [protocol](docs/protocol.md), [validation record](docs/validation.md).
-
-## Support
-
-| Device | VID:PID | Status |
-|---|---|---|
-| WATERFORCE X II 360 ICE, firmware 2.0 | `0414:7A5E` | RPM and controls, tested on one unit |
-| Other X II sizes/firmware | `0414:7A5E` | RPM only; controls are not enabled |
-
-**First-generation AORUS WATERFORCE X (`1044:7A4D`) is not supported here and this repository will not maintain it.** Use the original plugin by Breno Perucchi: [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce).
-
-Needs a FanControl build that loads .NET plugins (`IPlugin2`). Tested on version 287.
+Design, protocol notes and the test record: [design](docs/design.md), [protocol](docs/protocol.md), [validation](docs/validation.md).
 
 ## Install
 
@@ -46,26 +32,51 @@ Releases are built by CI from every `feat:` and `fix:` change merged to `master`
 irm https://github.com/leonidpeskov1337/FanControl.GigabyteWaterforceX2/releases/latest/download/Install-Plugin.ps1 | iex
 ```
 
-While the repository is private, download `Install-Plugin.ps1` from the release page and run it with a token: `.\Install-Plugin.ps1 -Token <github token with repo read access>`. Other parameters: `-Version`, `-FanControlDirectory`, `-SourceZip`, `-NoRestart`.
+Script parameters: `-Version`, `-FanControlDirectory`, `-SourceZip`, `-NoRestart`.
 
 Either way, FanControl restarts once on first start while the presets are created. Do not run GCC, RGB Fusion, SignalRGB or OpenRGB alongside it; the plugin refuses to take control if they are running.
 
 `DiagnosticTool/Deploy-V2Plugin.ps1` and `Update-V2Plugin.ps1` are developer scripts for installing a locally built DLL.
 
-## Contributing
+## Presets and controls
 
-`master` only accepts pull requests, squash-merged. The PR title (and every commit) must be a [conventional commit](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `perf:`, `test:`, `build:`, `ci:`, `chore:`, `style:` or `revert:`, optionally with a scope.
+The setup companion adds seven curves to FanControl's curve list, all named with the prefix `Waterforce X II /`. Values are requested RPM against CPU temperature, interpolated linearly between the points. This table is the only place the preset values are written in prose; a unit test fails if it drifts from the code (`Protocol/X2PresetPlan.cs`).
 
-| Merged title | Release |
-|---|---|
-| `feat: ...` | minor version bump, new release |
-| `fix: ...` | patch bump, new release |
-| `feat!: ...` or a `BREAKING CHANGE:` footer | major bump, new release |
-| anything else | no release, no artifacts |
+| Preset | 0 °C | 30 °C | 50 °C | 65 °C+ |
+|---|---:|---:|---:|---:|
+| Fans Zero RPM | stop | stop | stop | 1000 |
+| Fans Quiet | 1000 | 1000 | 1000 | 1500 |
+| Fans Balanced | 1200 | 1200 | 1400 | 1800 |
+| Fans Turbo | 2300 | 2300 | 2300 | 2400 |
+| Pump Quiet | 2500 | 2500 | 2650 | 2800 |
+| Pump Balanced | 2500 | 2500 | 2500 | 3000 |
+| Pump Turbo | 3000 | 3000 | 3000 | 3000 |
 
-CI builds and tests on every PR (`Validation gate`). The release workflow on `master` tags `vX.Y.Z` and uploads the plugin zip, its checksum and the installer script.
+- **Zero RPM** is a step, not a curve: the fans stop below 65 °C and run at 1000 RPM from 65 °C.
+- **Pump Quiet** is this project's own curve. The other pump and fan curves follow the reference curves of the Gigabyte presets as documented by [RigDeck](https://github.com/gabriellaines/rigdeck).
+- The first start selects fans Quiet and pump Balanced.
 
-## Build and test
+For manual control, switch a card to manual:
+
+| Card | 0 % | 100 % |
+|---|---|---|
+| Radiator Fan Target | fans stop | 2400 RPM (percent × 24, minimum running request 1000) |
+| Pump RPM Target | 2500 RPM | 3000 RPM (never stopped) |
+
+## Support
+
+| Device | VID:PID | Status |
+|---|---|---|
+| WATERFORCE X II 360 ICE, firmware 2.0 | `0414:7A5E` | RPM and controls, tested on one unit |
+| Other X II sizes/firmware | `0414:7A5E` | RPM only; controls are not enabled |
+
+**First-generation AORUS WATERFORCE X (`1044:7A4D`) is not supported here and this repository will not maintain it.** Use the original plugin by Breno Perucchi: [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce).
+
+Needs a FanControl build that loads .NET plugins (`IPlugin2`). Tested on version 287.
+
+## For developers
+
+### Build and test
 
 .NET 9 SDK.
 
@@ -78,7 +89,7 @@ dotnet build Bootstrap/FanControl.GigabyteWaterforce.Bootstrap.csproj -c Release
 
 Output: `bin/Release/net9.0/`. Tests use mock transports and never touch the cooler. `lib/FanControl.Plugins.dll` is the host API; do not copy it into the FanControl directory.
 
-## Diagnostics
+### Diagnostics
 
 Read-only CLI, safe to run while nothing else owns the cooler:
 
@@ -91,6 +102,19 @@ dotnet run --project DiagnosticTool -c Release -- ipc-sensors --samples 5 --cpu-
 While the plugin owns the HID handle, use `ipc-sensors` (reads through FanControl) instead of `inspect`/`monitor`. `cpu-check` tests the CPU sensor without opening the cooler.
 
 Live hardware scripts, all of which restore the original settings and refuse to run without an explicit switch: `Invoke-PluginTargetInterface.ps1` exercises the real plugin API, and `Invoke-V2HostScenarios.ps1` runs presets and manual controls inside the real FanControl.
+
+### Contributing
+
+`master` only accepts pull requests, squash-merged. The PR title (and every commit) must be a [conventional commit](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `perf:`, `test:`, `build:`, `ci:`, `chore:`, `style:` or `revert:`, optionally with a scope.
+
+| Merged title | Release |
+|---|---|
+| `feat: ...` | minor version bump, new release |
+| `fix: ...` | patch bump, new release |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major bump, new release |
+| anything else | no release, no artifacts |
+
+CI builds and tests on every PR (`Validation gate`). The release workflow on `master` tags `vX.Y.Z` and uploads the plugin zip, its checksum and the installer script.
 
 ## Credits and license
 

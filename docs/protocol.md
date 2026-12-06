@@ -1,5 +1,9 @@
 # X II USB protocol notes
 
+The commands the plugin sends and reads, and the behaviors that shaped the design. Design is in [design.md](design.md); test results in [validation.md](validation.md).
+
+**Contents:** [Identity and framing](#identity-and-framing) · [Queries](#queries-all-read-only) · [Writes](#writes-the-plugin-uses) · [Behaviors](#behaviors-that-shaped-the-design) · [Captures](#captures) · [Sources](#sources)
+
 What the plugin relies on, and how each fact was established. "Hardware" means observed on the one unit used for development (360 ICE, firmware 2.0).
 
 ## Identity and framing
