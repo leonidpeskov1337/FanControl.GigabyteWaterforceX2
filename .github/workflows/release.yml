@@ -24,7 +24,7 @@ jobs:
         run: |
           . ./.github/scripts/ConventionalCommits.ps1
           $subject = git log -1 --format=%s
-          $info = Get-ConventionalInfo -Subject $subject -Body (git log -1 --format=%b)
+          $info = Get-ConventionalInfo -Subject $subject -Body ((git log -1 --format=%b) -join "`n")
           if (-not $info -or $info.Bump -eq 'none') {
               Write-Host "'$subject' does not release (only feat, fix and breaking changes do)."
               'release=false' >> $env:GITHUB_OUTPUT; exit 0
