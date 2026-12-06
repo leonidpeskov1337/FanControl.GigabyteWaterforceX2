@@ -11,6 +11,7 @@ namespace FanControl.GigabyteWaterforce;
 public class GigabyteWaterforcePlugin : IPlugin2
 {
     public string Name => "GigabyteWaterforce";
+    private static string PluginVersion => typeof(GigabyteWaterforcePlugin).Assembly.GetName().Version?.ToString(3) ?? "unknown";
     public string? ControlContract => _device is WaterforceX2Device { TargetRpmControlsEnabled: true } ? X2ProfileSetup.RequiredControlContract : null;
     // Cached support snapshot for the attended host-interface harness; these getters never perform HID I/O.
     public bool WorkerRunning => _worker is { IsCompleted: false };
@@ -48,6 +49,7 @@ public class GigabyteWaterforcePlugin : IPlugin2
     {
         Close();
         if (_worker is not null) return; // A previous worker still owns its connection; never create a second owner.
+        _logger?.Log("GigabyteWaterforce X II plugin " + PluginVersion);
         try
         {
             _device = _find();
