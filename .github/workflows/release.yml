@@ -1,0 +1,52 @@
+name: Release
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '9.0.x' }
+      - name: Decide whether this commit releases
+        id: plan
+        shell: pwsh
+        run: |
+          . ./.github/scripts/ConventionalCommits.ps1
+          $subject = git log -1 --format=%s
+          $info = Get-ConventionalInfo -Subject $subject -Body (git log -1 --format=%b)
+          if (-not $info -or $info.Bump -eq 'none') {
+              Write-Host "'$subject' does not release (only feat, fix and breaking changes do)."
+              'release=false' >> $env:GITHUB_OUTPUT; exit 0
+          }
+          $last = git tag --list 'v*.*.*' --sort=-v:refname | Select-Object -First 1
+          $current = if ($last) { $last.TrimStart('v') } else { '0.0.0' }
+          $next = Get-NextVersion -Current $current -Bump $info.Bump
+          Write-Host "$current -> $next ($($info.Bump))"
+          "release=true`nversion=$next`ntitle=$($info.Title)" >> $env:GITHUB_OUTPUT
+      - name: Test
+        if: steps.plan.outputs.release == 'true'
+        run: dotnet test Tests/FanControl.GigabyteWaterforce.Tests.csproj -c Release --nologo
+      - name: Package
+        if: steps.plan.outputs.release == 'true'
+        shell: pwsh
+        run: ./.github/scripts/Package-Release.ps1 -Version '${{ steps.plan.outputs.version }}'
+      - name: Publish release
+        if: steps.plan.outputs.release == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.plan.outputs.version }}'
+          gh release create "v$v" --target $env:GITHUB_SHA --title "v$v" --generate-notes `
+              "artifacts/FanControl.GigabyteWaterforceX2-v$v.zip" "artifacts/FanControl.GigabyteWaterforceX2-v$v.zip.sha256" artifacts/Install-Plugin.ps1
