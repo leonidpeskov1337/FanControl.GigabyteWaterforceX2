@@ -26,15 +26,34 @@ Needs a FanControl build that loads .NET plugins (`IPlugin2`). Tested on version
 
 ## Install
 
-Build, then with FanControl closed copy `FanControl.GigabyteWaterforce.dll` and `HidSharp.dll` to `<FanControl>\Plugins`, and the Bootstrap output to `Plugins\GigabyteWaterforce.Setup\`. Create `Plugins\FanControl.GigabyteWaterforce.json`:
+Releases are built by CI from every `feat:` and `fix:` change merged to `master`. See the [latest release](https://github.com/leonidpeskov1337/FanControl.GigabyteWaterforceX2/releases/latest).
 
-```json
-{"EnableExperimentalX2Controls":true,"ControlContract":"X2TargetRpmV2","CpuSensorId":"auto","SetupSchemaVersion":0}
+**Option 1: copy the files.** Close FanControl, download `FanControl.GigabyteWaterforceX2-v<version>.zip` from the latest release and extract its contents into `<FanControl>\Plugins` (usually `C:\Program Files (x86)\FanControl\Plugins`). If you already have a `FanControl.GigabyteWaterforce.json` there, keep yours. Start FanControl.
+
+**Option 2: one-shot script.** Run in an elevated PowerShell. It downloads the latest release, checks its SHA256, closes FanControl gracefully, backs up what it replaces to `%ProgramData%\FanControl.GigabyteWaterforce\backups`, copies the files (keeping an existing settings file), and restarts FanControl.
+
+```powershell
+irm https://github.com/leonidpeskov1337/FanControl.GigabyteWaterforceX2/releases/latest/download/Install-Plugin.ps1 | iex
 ```
 
-Start FanControl. It restarts once while the presets are created. Do not run GCC, RGB Fusion, SignalRGB or OpenRGB alongside it; the plugin refuses to take control if they are running.
+While the repository is private, download `Install-Plugin.ps1` from the release page and run it with a token: `.\Install-Plugin.ps1 -Token <github token with repo read access>`. Other parameters: `-Version`, `-FanControlDirectory`, `-SourceZip`, `-NoRestart`.
 
-`DiagnosticTool/Deploy-V2Plugin.ps1` does this with hash checks and a backup (`-RollbackFrom` undoes it), and `Update-V2Plugin.ps1` swaps in a newer DLL. Run them from an elevated PowerShell 7; with no `-Approve…` switch they only print a plan.
+Either way, FanControl restarts once on first start while the presets are created. Do not run GCC, RGB Fusion, SignalRGB or OpenRGB alongside it; the plugin refuses to take control if they are running.
+
+`DiagnosticTool/Deploy-V2Plugin.ps1` and `Update-V2Plugin.ps1` are developer scripts for installing a locally built DLL.
+
+## Contributing
+
+`master` only accepts pull requests, squash-merged. The PR title (and every commit) must be a [conventional commit](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `perf:`, `test:`, `build:`, `ci:`, `chore:`, `style:` or `revert:`, optionally with a scope.
+
+| Merged title | Release |
+|---|---|
+| `feat: ...` | minor version bump, new release |
+| `fix: ...` | patch bump, new release |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major bump, new release |
+| anything else | no release, no artifacts |
+
+CI builds and tests on every PR (`Validation gate`). The release workflow on `master` tags `vX.Y.Z` and uploads the plugin zip, its checksum and the installer script.
 
 ## Build and test
 
