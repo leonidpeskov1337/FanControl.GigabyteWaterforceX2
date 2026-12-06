@@ -4,7 +4,7 @@ Unit: AORUS WATERFORCE X II 360 ICE, firmware 2.0, FanControl 287, Ryzen CPU, GC
 
 ## Automated
 
-198 mock tests (`dotnet test Tests/FanControl.GigabyteWaterforce.Tests.csproj -c Release`): protocol serializers and fixtures, session guards, the V2 governor (faults, supersession, grace, shutdown restore), baseline store, profile setup, option parsing, and the first-generation layouts against synthetic data.
+186 mock tests (`dotnet test Tests/FanControl.GigabyteWaterforce.Tests.csproj -c Release`): protocol serializers and fixtures, session guards, the V2 governor (faults, supersession, grace, shutdown restore), baseline store, profile setup, option parsing.
 
 ## On hardware
 
@@ -26,7 +26,6 @@ Earlier failures that drove the design: flat-1500 entry from Quiet dipped to 885
 ## Not verified
 
 - The exact 65 °C Zero RPM switch on hardware. A heat test only showed the 1000 RPM request at 76.9 °C because the host was starved of CPU; the boundary is covered by unit tests only.
-- The first-generation model after these changes (the recurring `B6` was removed there).
 - Other X II sizes and firmware versions.
 - Sleep/resume, USB unplug, crash, long-duration runs. A Linux kernel patch reports the device disconnecting on resume; Windows behavior is unknown.
 - FanControl exit when the sensor pipe fails mid-cycle can still leave the cooler in Turbo until the next start restores the saved baseline.

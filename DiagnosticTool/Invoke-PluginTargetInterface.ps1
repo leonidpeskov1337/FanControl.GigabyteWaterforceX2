@@ -25,7 +25,7 @@ function Test-Hash([string]$path, [string]$expected, [string]$what) {
 Test-Hash $cli $ReviewedCliSha256 'CLI'
 Test-Hash $candidateDll $CandidateDllSha256 'candidate DLL'
 Test-Hash $candidateSidecar $CandidateSidecarSha256 'candidate sidecar'
-# The V1 installation is the paused observer only; this runner must never change it.
+# The installed earlier build is the paused observer only; this runner must never change it.
 if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne '61B52C6EDC866A48789254B80B2AF541118012DF009D97C163544A3B0302F499') { throw 'Installed plugin changed; review before testing.' }
 if ((Get-FileHash -LiteralPath $candidateHid -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $installedHid -Algorithm SHA256).Hash) { throw 'Candidate HidSharp differs from the installed copy.' }
 $sidecar = Get-Content -LiteralPath $candidateSidecar -Raw | ConvertFrom-Json
@@ -123,7 +123,7 @@ finally {
         try {
             if ($null -ne $observer) { Request-Exit $observer }
             if (-not (Get-Process FanControl -ErrorAction SilentlyContinue)) {
-                # Both Waterforce cards stay off, and the installed plugin is still the V1 build: restart cannot replay old demands.
+                # Both Waterforce cards stay off, and the installed plugin is still the earlier build: restart cannot replay old demands.
                 $safeProfile=Read-ReviewedProfile
                 if (@($safeProfile.FanControl.Controls | Where-Object { $ownIds -ccontains $_.Identifier -and ($_.Enable -or $_.ManualControl) }).Count) { throw 'Waterforce cards are not safely off; do not restart and replay active demands.' }
                 $null=Start-Observer $null

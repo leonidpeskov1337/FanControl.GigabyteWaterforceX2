@@ -4,16 +4,13 @@ What the plugin relies on, and how each fact was established. "Hardware" means o
 
 ## Identity and framing
 
-| | Original X | X II |
-|---|---|---|
-| VID:PID | `1044:7A4D` | `0414:7A5E` |
-| HID usage | | `0000:0002` |
-| Report lengths (in/out/feature) | descriptor sized | 256 / 6144 / 0 |
-| Report ID | 99 | 99 (declared in the report descriptor) |
+- VID:PID `0414:7A5E`, HID usage `0000:0002`
+- Report lengths (in/out/feature): 256 / 6144 / 0
+- Report ID 99, declared in the report descriptor
 
 - Every command is written as exactly 6144 bytes: `99 <cmd> <args…>` padded with zeros. There is no extra `00` report-ID prefix.
 - Every reply is 256 bytes and echoes `99 <cmd>`.
-- Match on VID and PID together, never PID alone. More than one X II is rejected rather than driven ambiguously.
+- Match on VID and PID together, never PID alone (the first-generation cooler is `1044:7A4D` and is not handled). More than one X II is rejected rather than driven ambiguously.
 
 ## Queries (all read-only)
 
@@ -38,8 +35,6 @@ What the plugin relies on, and how each fact was established. "Hardware" means o
 Modes: Balanced 0, Customized 1, Default 2, FixedRPM 3, Turbo 4, Performance 5, Quiet 6, ZeroRPM 7. FixedRPM is not used (listed in the enum, never verified).
 
 The plugin never sends `E0` (host telemetry for the cooler's own temperature curves) or `B6` (save to flash). GCC sends `B6` after Apply and `E0` roughly every 2.57 s; neither is needed for runtime control, and avoiding `B6` avoids flash wear.
-
-The first-generation path keeps its own layouts (16-bit RPM fields, `E6 01 01` fan curve, two-packet pump `E5`) and no longer sends the recurring `B6`.
 
 ## Behaviors that shaped the design
 

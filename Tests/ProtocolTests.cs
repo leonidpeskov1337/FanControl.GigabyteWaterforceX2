@@ -6,13 +6,12 @@ namespace FanControl.GigabyteWaterforce.Tests;
 public class ProtocolTests
 {
     [Theory]
-    [InlineData(0x1044, 0x7A4D, WaterforceGeneration.X)]
     [InlineData(0x0414, 0x7A5E, WaterforceGeneration.X2)]
-    public void IdentifiesBothGenerations(int vendor, int product, WaterforceGeneration generation) =>
+    public void IdentifiesX2(int vendor, int product, WaterforceGeneration generation) =>
         Assert.Equal(generation, WaterforceX2Protocol.Identify(vendor, product));
 
     [Theory]
-    [InlineData(0x1044, 0x7A5E)] [InlineData(0x0414, 0x7A4D)] [InlineData(0, 0)]
+    [InlineData(0x1044, 0x7A5E)] [InlineData(0x0414, 0x7A4D)] [InlineData(0x1044, 0x7A4D)] [InlineData(0, 0)]
     public void RejectsMismatchedIdentity(int vendor, int product) => Assert.Null(WaterforceX2Protocol.Identify(vendor, product));
 
     [Theory]
@@ -151,9 +150,6 @@ public class ProtocolTests
     public void RejectsInvalidPercentages(float value)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => WaterforceX2Protocol.FanPercentToTarget(value));
-        using var original = new GigabyteWaterforceDevice();
-        Assert.Throws<ArgumentOutOfRangeException>(() => original.SetFanDuty(value));
-        Assert.Throws<ArgumentOutOfRangeException>(() => original.SetPumpDuty(value));
     }
 
     [Theory]
