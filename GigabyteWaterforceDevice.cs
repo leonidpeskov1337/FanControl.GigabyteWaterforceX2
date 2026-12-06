@@ -1,4 +1,5 @@
 using HidSharp;
+using FanControl.GigabyteWaterforce.Protocol;
 
 namespace FanControl.GigabyteWaterforce;
 
@@ -11,7 +12,7 @@ namespace FanControl.GigabyteWaterforce;
 //
 // RPM byte order: LITTLE-ENDIAN (the Linux driver comment says big-endian
 // but observed wire data is LE — parsing LE gives correct values).
-public class GigabyteWaterforceDevice : IDisposable
+public class GigabyteWaterforceDevice : IWaterforceDevice
 {
     private const int VendorId  = 0x1044;
     private const int ProductId = 0x7A4D;
@@ -38,14 +39,9 @@ public class GigabyteWaterforceDevice : IDisposable
     private const int MinFanRpm = 750;
 
     // Pump mode control via sub=0xE5 (captured from GCC via Wireshark).
-    // Protocol: send E5:01:[mode] → E5:02:[param] → B6 (commit), repeat every update cycle.
-    // Turbo  (high): E5:01:0x06 + E5:02:0x04 + B6 → pump forced to maximum (~2810 RPM)
-    // Balanced (low): E5:01:0x05 + E5:02:0x00 + B6 → pump follows temperature curve (~2130-2430 RPM)
-    private static readonly byte[] PumpTurboCmd    = { 0x99, 0xE5, 0x01, 0x06 };
-    private static readonly byte[] PumpTurboParam  = { 0x99, 0xE5, 0x02, 0x04 };
-    private static readonly byte[] PumpBalancedCmd  = { 0x99, 0xE5, 0x01, 0x05 };
-    private static readonly byte[] PumpBalancedParam = { 0x99, 0xE5, 0x02, 0x00 };
-    private static readonly byte[] PumpCommit       = { 0x99, 0xB6 };
+    // Original E5 mode/parameter layout is retained in LegacyWaterforceProtocol.
+    // The old repeated B6 flash save has been removed. Runtime-only pump behavior
+    // needs regression verification on first-generation hardware before upstream release.
 
     private int?  _targetFanRpm;    // null = auto (no command sent)
     private bool? _targetPumpTurbo; // null = no override, true = Turbo (~2810), false = Balanced (~2130-2430)
@@ -55,6 +51,23 @@ public class GigabyteWaterforceDevice : IDisposable
     private int        _inLen;
     private int        _outLen;
     private bool       _disposed;
+    private long _lastSampleTimestamp;
+    public WaterforceGeneration Generation => WaterforceGeneration.X;
+    public string DisplayName => "AORUS WATERFORCE X";
+    public string? LastError { get; private set; }
+    private bool Fresh
+    {
+        get
+        {
+            long timestamp = Interlocked.Read(ref _lastSampleTimestamp);
+            return timestamp != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(timestamp) <= TimeSpan.FromSeconds(3);
+        }
+    }
+    float? IWaterforceDevice.LiquidTemperature => Fresh ? LiquidTemperature : null;
+    int? IWaterforceDevice.FanRpm => Fresh ? FanRpm : null;
+    int? IWaterforceDevice.PumpRpm => Fresh ? PumpRpm : null;
+    float? IWaterforceDevice.FanDuty => Fresh ? FanDuty : null;
+    private readonly object _targets = new();
 
     public float LiquidTemperature { get; private set; }
     public int   FanRpm            { get; private set; }
@@ -65,69 +78,63 @@ public class GigabyteWaterforceDevice : IDisposable
     // Sets fan to the given duty % (0–100). Sends override every Update() cycle.
     public void SetFanDuty(float dutyPercent)
     {
+        WaterforceX2Protocol.ValidatePercent(dutyPercent);
+        lock (_targets)
         _targetFanRpm = Math.Clamp(
             (int)(dutyPercent / 100f * MaxFanRpm),
             MinFanRpm, MaxFanRpm - 1); // stay below 2800 to avoid triggering auto mode
     }
 
-    // Stops sending the override command; device auto-reverts to temperature control.
-    public void ResetFan() => _targetFanRpm = null;
+    // Stops sending overrides. Autonomous firmware fallback is not established by this code.
+    public void ResetFan() { lock (_targets) _targetFanRpm = null; }
 
     // Sets pump mode based on duty %: ≥50 % → Turbo (~2810 RPM), <50 % → Balanced (~2130-2430 RPM).
-    // Sends the E5 three-packet sequence every Update() cycle to hold the mode.
-    public void SetPumpDuty(float dutyPercent) =>
-        _targetPumpTurbo = dutyPercent >= 50f;
+    // Sends the legacy E5 pair; never a recurring persistent flash save.
+    public void SetPumpDuty(float dutyPercent)
+    {
+        WaterforceX2Protocol.ValidatePercent(dutyPercent);
+        lock (_targets) _targetPumpTurbo = dutyPercent >= 50f;
+    }
 
-    public void ResetPump() => _targetPumpTurbo = null;
+    public void ResetPump() { lock (_targets) _targetPumpTurbo = null; }
 
     private void SendPumpMode(bool turbo)
     {
         if (_stream is null) return;
-        byte[] modeCmd  = turbo ? PumpTurboCmd   : PumpBalancedCmd;
-        byte[] modeParam = turbo ? PumpTurboParam : PumpBalancedParam;
-
-        var p1 = new byte[_outLen]; modeCmd.CopyTo(p1, 0);
-        var p2 = new byte[_outLen]; modeParam.CopyTo(p2, 0);
-        var p3 = new byte[_outLen]; PumpCommit.CopyTo(p3, 0);
-
-        try { _stream.Write(p1); _stream.Write(p2); _stream.Write(p3); } catch { }
+        foreach (var report in LegacyWaterforceProtocol.PumpReports(turbo, _outLen)) _stream.Write(report);
     }
 
     private void SendSetFanRpm(int rpm)
     {
         if (_stream is null) return;
-        var cmd = new byte[_outLen];
-        cmd[0] = 0x99; cmd[1] = 0xE6;
-        cmd[2] = 0x01; cmd[3] = 0x01;           // FAN channel
-        byte hi = (byte)(rpm >> 8);
-        byte lo = (byte)(rpm & 0xFF);
-        cmd[5]  = hi; cmd[6]  = lo; cmd[7]  = 0x1E; // point 1 (30°C marker)
-        cmd[8]  = hi; cmd[9]  = lo; cmd[10] = 0x32; // point 2 (50°C marker)
-        cmd[11] = hi; cmd[12] = lo; cmd[13] = 0x41; // point 3 (65°C marker)
-        cmd[14] = hi; cmd[15] = lo;                  // point 4
-        try { _stream.Write(cmd); } catch { }
+        _stream.Write(LegacyWaterforceProtocol.FanReport(rpm, _outLen));
     }
 
     public bool Connect()
     {
+        if (_disposed) return false;
+        Disconnect();
         try
         {
             _device = DeviceList.Local
                 .GetHidDevices(VendorId, ProductId)
                 .FirstOrDefault();
 
-            if (_device is null) return false;
+            if (_device is null) { LastError = "Waterforce X is disconnected."; return false; }
 
             _inLen  = _device.GetMaxInputReportLength();
             _outLen = _device.GetMaxOutputReportLength();
 
+            if (_inLen < 15 || _outLen < 16) throw new IOException("Incompatible Waterforce X report lengths.");
             _stream = _device.Open();
-            _stream.ReadTimeout  = 2000;
+            _stream.ReadTimeout  = 750;
             _stream.WriteTimeout = 500;
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            LastError = ex.Message;
+            Disconnect();
             return false;
         }
     }
@@ -157,39 +164,54 @@ public class GigabyteWaterforceDevice : IDisposable
             int read = _stream.Read(buf, 0, buf.Length);
 
             // Validate response: must start with 0x99 0xDA echo and be long enough.
-            if (read <= TempDecOffset || buf[0] != 0x99)
+            if (read <= TempDecOffset || buf[0] != 0x99 || buf[1] != 0xDA)
+            {
+                LastError = "Invalid Waterforce X status reply.";
                 return false;
+            }
 
             ParseResponse(buf);
+            Interlocked.Exchange(ref _lastSampleTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
         }
-        catch
+        catch (Exception ex)
         {
+            LastError = ex.Message;
             return false;
         }
 
         // Re-send overrides every cycle to maintain manual mode.
-        if (_targetFanRpm.HasValue)
-            SendSetFanRpm(_targetFanRpm.Value);
-        if (_targetPumpTurbo.HasValue)
-            SendPumpMode(_targetPumpTurbo.Value);
-
-        return true;
+        try
+        {
+            lock (_targets)
+            {
+                if (_targetFanRpm.HasValue) SendSetFanRpm(_targetFanRpm.Value);
+                if (_targetPumpTurbo.HasValue) SendPumpMode(_targetPumpTurbo.Value);
+            }
+            LastError = null;
+            return true;
+        }
+        catch (Exception ex) { LastError = ex.Message; return false; }
     }
 
     private void ParseResponse(byte[] r)
     {
-        // RPM fields are little-endian u16.
-        FanRpm  = (r[FanSpeedOffset  + 1] << 8) | r[FanSpeedOffset];
-        PumpRpm = (r[PumpSpeedOffset + 1] << 8) | r[PumpSpeedOffset];
-        FanDuty           = r[FanDutyOffset];
-        PumpDuty          = r[PumpDutyOffset];
-        LiquidTemperature = r[TempIntOffset] + r[TempDecOffset] / 10f;
+        var reading = LegacyWaterforceProtocol.ParseStatus(r);
+        FanRpm = reading.FanRpm; PumpRpm = reading.PumpRpm;
+        FanDuty = reading.FanDuty; PumpDuty = reading.PumpDuty;
+        LiquidTemperature = reading.LiquidTemperature;
+    }
+
+    public void Disconnect()
+    {
+        _stream?.Dispose(); _stream = null;
+        Interlocked.Exchange(ref _lastSampleTimestamp, 0);
+        lock (_targets) { _targetFanRpm = null; _targetPumpTurbo = null; }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
-        _stream?.Dispose();
+        Disconnect();
         _disposed = true;
     }
 }

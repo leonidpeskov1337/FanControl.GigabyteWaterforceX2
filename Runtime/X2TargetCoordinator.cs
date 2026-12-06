@@ -1,0 +1,227 @@
+using FanControl.GigabyteWaterforce.Protocol;
+using FanControl.GigabyteWaterforce.Telemetry;
+using FanControl.GigabyteWaterforce.Transport;
+namespace FanControl.GigabyteWaterforce.Runtime;
+
+/// <summary>Single-worker V2 governor. Callbacks only update a bounded mailbox.</summary>
+internal sealed class X2TargetCoordinator : IX2Controls
+{
+    private sealed record Display(float? Fan, float? Pump);
+    private sealed record Modes(CoolingMode Fan, CoolingMode Pump);
+    private readonly object _gate = new();
+    private readonly X2Session _session;
+    private readonly X2TargetRuntime _runtime;
+    private readonly X2Configuration _original;
+    private readonly Func<CancellationToken, CpuSnapshot> _readCpu;
+    private readonly Action _conflictCheck;
+    private readonly Action<string>? _trace;
+    private readonly TimeProvider _clock;
+    private readonly long _created;
+    private float? _fanInput, _pumpInput;
+    private long _revision;
+    private Modes? _observed;
+    private int? _fanWritten, _pumpWritten;
+    private long _fanAt, _pumpAt;
+    private long _hotAt;
+    private CpuSnapshot? _lastCpu;
+    private long _lastCpuAt;
+    private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples;
+    private bool _fanConfirmed, _pumpConfirmed, _startingFromZero, _hotOverride;
+    private volatile bool _faulted, _disposed;
+    private string? _error;
+    private Display _display = new(null, null);
+    public bool Faulted => _faulted;
+    public string? Error => Volatile.Read(ref _error);
+    public float? FanRequestPercent => Volatile.Read(ref _display).Fan;
+    public float? PumpRequestPercent => Volatile.Read(ref _display).Pump;
+    public CoolingMode? ObservedFanMode => Volatile.Read(ref _observed)?.Fan;
+    public CoolingMode? ObservedPumpMode => Volatile.Read(ref _observed)?.Pump;
+    public X2TargetCoordinator(X2Session session, X2Configuration original, Func<CancellationToken, CpuSnapshot> readCpu,
+        TimeProvider? clock = null, Action? conflictCheck = null, Action<string>? trace = null, X2Configuration? restoreBaseline = null)
+    {
+        _session = session; _clock = clock ?? TimeProvider.System; _created = _clock.GetTimestamp();
+        _runtime = new(session, original, _clock, restoreBaseline); _readCpu = readCpu;
+        var baseline = restoreBaseline ?? original;
+        _original = baseline with { FanCurve = baseline.FanCurve.ToArray(), PumpCurve = baseline.PumpCurve.ToArray() };
+        _conflictCheck = conflictCheck ?? KnownControllerGuard.EnsureAbsent; _trace = trace;
+        Volatile.Write(ref _observed, new Modes(original.FanMode, original.PumpMode));
+    }
+    public bool RequestFan(float percent) => Request(percent, true);
+    public bool RequestPump(float percent) => Request(percent, false);
+    private bool Request(float percent, bool fan)
+    {
+        lock (_gate)
+        {
+            if (_faulted || _disposed) return false;
+            if (!float.IsFinite(percent)) { Volatile.Write(ref _error, "Nonfinite target ignored."); return false; }
+            if (fan) _fanInput = Math.Clamp(percent, 0, 100); else _pumpInput = Math.Clamp(percent, 0, 100);
+            _revision++; return true;
+        }
+    }
+    public bool RequestReset(CoolingChannel channel)
+    {
+        if (channel is not (CoolingChannel.Fan or CoolingChannel.Pump)) throw new ArgumentOutOfRangeException(nameof(channel));
+        lock (_gate) { if (_faulted || _disposed) return false; if (channel == CoolingChannel.Fan) _fanInput = null; else _pumpInput = null; _revision++; return true; }
+    }
+    // Callbacks never wait on HID I/O, so a demand may change during the CPU read; re-evaluate on the next tick instead of writing a stale command.
+    private bool Superseded(long revision) { lock (_gate) return _revision != revision || _faulted || _disposed; }
+    private static void ValidateCpu(CpuSnapshot cpu)
+    {
+        var m = cpu.Temperature; var now = DateTimeOffset.UtcNow;
+        if (!float.IsFinite(m.Celsius) || m.Celsius <= 0 || m.Celsius > 110 || string.IsNullOrWhiteSpace(m.SensorId) || m.ObservedAt > now || now - m.ObservedAt > TimeSpan.FromSeconds(3))
+            throw new IOException("CPU watchdog has missing, invalid or stale telemetry.");
+    }
+    public static int FanTarget(float percent) => percent <= 0 ? 0 : Math.Clamp((int)Math.Round(percent * 24 / 25) * 25, 1000, 2400);
+    public static int PumpTarget(float percent) => Math.Clamp((int)Math.Round((2500 + percent * 5) / 25) * 25, 2500, 3000);
+    private void Observe(CancellationToken token)
+    {
+        var modes = WaterforceX2Protocol.ParseModes(_session.Query(0xDD, cancellation: token));
+        Volatile.Write(ref _observed, new Modes(modes.Fan, modes.Pump));
+        if (modes.Fan != _runtime.FanMode || modes.Pump != _runtime.PumpMode) throw new IOException("A competing controller changed cooling modes.");
+    }
+    public void Tick(X2Rpm rpm, CancellationToken cancellation = default)
+    {
+        if (_faulted || _disposed) return;
+        float? fan, pump; long revision; lock (_gate) { fan = _fanInput; pump = _pumpInput; revision = _revision; }
+        if (fan is null && pump is null && !_runtime.HasOverrides) return;
+        try
+        {
+            cancellation.ThrowIfCancellationRequested(); _conflictCheck();
+            CpuSnapshot cpu;
+            try { cpu = _readCpu(cancellation); ValidateCpu(cpu); _lastCpu = cpu; _lastCpuAt = _clock.GetTimestamp(); }
+            catch (Exception ex) when (ex is not OperationCanceledException && !_runtime.HasOverrides && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(30))
+            { Volatile.Write(ref _error, "Waiting for CPU watchdog before first control: " + ex.Message); return; }
+            Observe(cancellation);
+            if (rpm.Pump is < 2250 or > 3300 || rpm.Fan > 2640) throw new IOException($"RPM guard: fan{rpm.Fan}, pump{rpm.Pump}.");
+            // A hot CPU overrides every preset, including Zero RPM; resume only after cooling below80C.
+            if (cpu.Temperature.Celsius >= 85 || _hotOverride)
+            {
+                if (!_hotOverride)
+                {
+                    _runtime.EmergencyTurbo(); _hotOverride = true; _coolSamples = 0;
+                    _hotAt = _clock.GetTimestamp();
+                    _fanWritten = _pumpWritten = null; _fanConfirmed = _pumpConfirmed = false;
+                    Volatile.Write(ref _display, new(100, 100)); Volatile.Write(ref _error, "CPU thermal override: native fan/pump Turbo.");
+                    _trace?.Invoke(Error!);
+                }
+                if (rpm.Fan < 750 && _clock.GetElapsedTime(_hotAt) > TimeSpan.FromSeconds(8)) throw new IOException("Native Turbo fan restart was not confirmed.");
+                _coolSamples = cpu.Temperature.Celsius < 80 ? _coolSamples + 1 : 0;
+                if (_coolSamples < 5) return;
+                _hotOverride = false; _trace?.Invoke("CPU cooled; resuming requested targets.");
+            }
+            Volatile.Write(ref _error, null);
+            if (Superseded(revision)) return;
+            if (fan is null && _runtime.FanTouched)
+            {
+                // Releasing control at a high temperature leaves safe native Turbo rather than a stale quiet curve.
+                if (cpu.Temperature.Celsius >= 65) { _runtime.EmergencyTurbo(); _hotOverride = true; _coolSamples = 0; _hotAt = _clock.GetTimestamp(); return; }
+                _runtime.Restore(CoolingChannel.Fan); _fanWritten = null; _fanConfirmed = false;
+                Volatile.Write(ref _display, _display with { Fan = null }); VerifyCurve(CoolingChannel.Fan, cancellation); return;
+            }
+            if (pump is null && _runtime.PumpTouched)
+            {
+                _runtime.Restore(CoolingChannel.Pump); _pumpWritten = null; _pumpConfirmed = false;
+                Volatile.Write(ref _display, _display with { Pump = null }); VerifyCurve(CoolingChannel.Pump, cancellation); return;
+            }
+            bool stopped = _runtime.FanTarget == 0 && _runtime.FanMode == CoolingMode.ZeroRpm;
+            bool starting = _startingFromZero && _fanWritten > 0 && _clock.GetElapsedTime(_fanAt) <= TimeSpan.FromSeconds(8);
+            // Right after the coordinator starts, the fan may still be spinning up from a previous stop (about 6 s before RPM rises).
+            // Until we have written anything, allow that for a bounded grace period; a fan that stays low is still a fault.
+            bool startupGrace = !_runtime.FanTouched && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(20);
+            if (rpm.Fan < 750 && !stopped && !starting && !startupGrace) throw new IOException("Running fan RPM below750.");
+            int? fanTarget = fan.HasValue ? FanTarget(fan.Value) : null;
+            // Independent CPU guard enforces the threshold even if a host curve sends an outdated zero.
+            if (fanTarget == 0 && cpu.Temperature.Celsius >= 65) fanTarget = 1000;
+            if (_fanWritten.HasValue && !(stopped && fanTarget > 0)) CheckResponse(true, rpm.Fan);
+            if (_pumpWritten.HasValue) CheckResponse(false, rpm.Pump);
+            bool needFan = fanTarget.HasValue && fanTarget != _fanWritten;
+            bool fanCanMove = !_fanWritten.HasValue || _fanConfirmed || stopped && fanTarget > 0;
+            if (needFan && fanCanMove && !Superseded(revision))
+            {
+                int next = fanTarget!.Value;
+                if (next > 0)
+                    next = !_fanWritten.HasValue || stopped ? 1500 : Math.Clamp(next, Math.Max(1000, _fanWritten.Value - 500), Math.Min(2400, _fanWritten.Value + 500));
+                bool wasStopped = stopped || rpm.Fan < 750;
+                if (_runtime.SetFan(next, cancellation))
+                {
+                    _fanWritten = next; _fanAt = _clock.GetTimestamp(); _fanGood = _fanBad = 0; _fanConfirmed = false; _startingFromZero = wasStopped;
+                    float shown = next == fanTarget ? fan!.Value : next / 24f;
+                    if (fanTarget == 1000 && fan == 0) shown = 1000 / 24f;
+                    Volatile.Write(ref _display, _display with { Fan = shown });
+                    _trace?.Invoke($"Fan nominal target{next} RPM; CPU{cpu.Temperature.Celsius:F1}C."); return;
+                }
+            }
+            if (pump.HasValue && (!_pumpWritten.HasValue || _pumpConfirmed) && !Superseded(revision))
+            {
+                int target = PumpTarget(pump.Value);
+                if (target != _pumpWritten && _runtime.SetPump(target, cancellation))
+                {
+                    _pumpWritten = target; _pumpAt = _clock.GetTimestamp(); _pumpGood = _pumpBad = 0; _pumpConfirmed = false;
+                    Volatile.Write(ref _display, _display with { Pump = pump }); _trace?.Invoke($"Pump nominal target{target} RPM."); return;
+                }
+            }
+            // Coalesced inputs in the same25-RPM bin are accepted without a redundant USB write.
+            if (fan.HasValue && fanTarget == _fanWritten && !(fan == 0 && fanTarget > 0)) Volatile.Write(ref _display, _display with { Fan = fan });
+            if (pump.HasValue && PumpTarget(pump.Value) == _pumpWritten) Volatile.Write(ref _display, _display with { Pump = pump });
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+        catch (Exception ex) { Fail(ex.Message); }
+    }
+    private void CheckResponse(bool fan, int measured)
+    {
+        int target = (fan ? _fanWritten : _pumpWritten)!.Value;
+        int tolerance = fan ? (target <= 1500 ? Math.Max(100, target * 15 / 100) : target / 10 + 25) : target / 10 + 50;
+        bool matches = target == 0 ? measured == 0 : Math.Abs(measured - target) <= tolerance;
+        if (fan) { _fanGood = matches ? _fanGood + 1 : 0; _fanBad = matches ? 0 : _fanBad + 1; _fanConfirmed |= _fanGood >= 3; }
+        else { _pumpGood = matches ? _pumpGood + 1 : 0; _pumpBad = matches ? 0 : _pumpBad + 1; _pumpConfirmed |= _pumpGood >= 3; }
+        bool confirmed = fan ? _fanConfirmed : _pumpConfirmed;
+        if (!confirmed && _clock.GetElapsedTime(fan ? _fanAt : _pumpAt) > TimeSpan.FromSeconds(20)) throw new IOException("Target RPM response deadline exceeded.");
+        if (confirmed && (fan ? _fanBad : _pumpBad) >= 3) throw new IOException("Settled RPM no longer follows the nominal target.");
+    }
+    private void VerifyCurve(CoolingChannel channel, CancellationToken token)
+    {
+        var curve = WaterforceX2Protocol.ParseCurve(_session.Query(0xD9, channel, token), channel);
+        Observe(token);
+        if (!curve.SequenceEqual(channel == CoolingChannel.Fan ? _original.FanCurve : _original.PumpCurve)) throw new IOException("Original curve restoration readback mismatch.");
+    }
+    public void Fail(string reason)
+    {
+        if (_faulted || _disposed) return; _faulted = true; lock (_gate) { _fanInput = _pumpInput = null; }
+        string recovery = "No override had been applied.";
+        if (_runtime.HasOverrides)
+        {
+            try { _runtime.EmergencyTurbo(); Observe(default); recovery = "Native fan/pump Turbo requested and read back."; }
+            catch (Exception ex) { recovery = "SAFE TURBO UNCONFIRMED: " + ex.Message; }
+        }
+        Volatile.Write(ref _display, new(null, null)); Volatile.Write(ref _error, reason + " " + recovery + " Control fault latched; monitoring continues."); _trace?.Invoke(Error!);
+    }
+    public void Dispose()
+    {
+        if (_disposed) return;
+        if (!_faulted && _runtime.HasOverrides)
+        {
+            try
+            {
+                CpuSnapshot cpu;
+                try { cpu = _readCpu(default); ValidateCpu(cpu); }
+                // When FanControl is exiting its sensor pipe is already gone; the worker's own reading from the last few seconds still proves the CPU was cool.
+                catch (Exception) when (_lastCpu is { } cached && _clock.GetElapsedTime(_lastCpuAt) <= TimeSpan.FromSeconds(5) && cached.Temperature.Celsius < 60)
+                { cpu = cached; _trace?.Invoke("Shutdown used the CPU reading taken within the last 5 seconds."); }
+                if (cpu.Temperature.Celsius >= 65) { _runtime.EmergencyTurbo(); Observe(default); }
+                else
+                {
+                    bool fan = _runtime.FanTouched, pump = _runtime.PumpTouched;
+                    _runtime.Restore(); Observe(default);
+                    if (fan) VerifyCurve(CoolingChannel.Fan, default); if (pump) VerifyCurve(CoolingChannel.Pump, default);
+                }
+            }
+            catch (Exception ex)
+            {
+                string message = ex.Message;
+                try { _runtime.EmergencyTurbo(); Observe(default); } catch (Exception recovery) { message += "; safe Turbo unconfirmed: " + recovery.Message; }
+                Volatile.Write(ref _error, "Shutdown: " + message); _trace?.Invoke(Error!);
+            }
+        }
+        _disposed = true;
+    }
+}
