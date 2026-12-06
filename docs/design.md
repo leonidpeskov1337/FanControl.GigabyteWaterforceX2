@@ -87,6 +87,7 @@ Existing cards and curves are kept, a name conflict aborts, and running it again
 | `CpuSensorId` | `auto`, or a FanControl sensor id such as `/amdcpu/0/temperature/2` |
 | `HostDirectory` | FanControl install directory, if not the default |
 | `SetupSchemaVersion` | 0 on first install; the helper advances it |
+| `FanScale`, `PumpScale` | optional, 0.8–1.25, default 1.0. Measured RPM divided by requested RPM on this cooler; the plugin asks for `target / scale` so the reading lands on the target. Requests stay inside 1000–2400 (fan) and 2500–3000 (pump). Anything outside 0.8–1.25 disables the controls, like any invalid option |
 
 ## Decisions
 
