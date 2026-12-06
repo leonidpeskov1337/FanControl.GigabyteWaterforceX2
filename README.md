@@ -40,7 +40,7 @@ Either way, FanControl restarts once on first start while the presets are create
 
 ## Presets and controls
 
-The setup companion adds seven curves to FanControl's curve list, all named with the prefix `Waterforce X II /`. Values are requested RPM against CPU temperature, interpolated linearly between the points. This table is the only place the preset values are written in prose; a unit test fails if it drifts from the code (`Protocol/X2PresetPlan.cs`).
+The setup companion adds seven curves to FanControl's curve list, all named with the prefix `Waterforce X II /`. Values are requested RPM (the fans land within about ±100 RPM of them, see [Accuracy](#accuracy)) against CPU temperature, interpolated linearly between the points. This table is the only place the preset values are written in prose; a unit test fails if it drifts from the code (`Protocol/X2PresetPlan.cs`).
 
 | Preset | 0 °C | 30 °C | 50 °C | 65 °C+ |
 |---|---:|---:|---:|---:|
@@ -60,8 +60,16 @@ For manual control, switch a card to manual:
 
 | Card | 0 % | 100 % |
 |---|---|---|
-| Radiator Fan Target | fans stop | 2400 RPM (percent × 24, minimum running request 1000) |
-| Pump RPM Target | 2500 RPM | 3000 RPM (never stopped) |
+| Radiator Fan Target | fans stop | 2400 RPM ±100 (percent × 24, minimum running request 1000) |
+| Pump RPM Target | 2500 RPM | 3000 RPM (never stopped; reads higher, see below) |
+
+### Accuracy
+
+Targets are requests, not exact speeds.
+
+- **Fans:** expect the measured speed to settle within about ±100 RPM of the request at low and medium speeds. Gigabyte rates the fans at ±10 %, so at the top of the range the spread can reach about ±240 RPM.
+- **Pump:** the reading runs higher than the request. With requests of 2500–2700 RPM the pump reported roughly 2900–3000 RPM. Treat the pump numbers as a relative setting, not an absolute speed; Gigabyte rates the pump at 2500–3000 RPM ±10 %.
+- The plugin checks a reading against the target with a tolerance of at least ±100 RPM for the fans, and flags a fault if the settled speed stops following the request.
 
 ## Support
 
