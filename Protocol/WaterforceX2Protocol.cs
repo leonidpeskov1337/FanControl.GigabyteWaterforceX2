@@ -29,7 +29,7 @@ public sealed record X2Identity(FirmwareVersion Firmware, byte ModelCode, byte F
 }
 public sealed record X2Rpm(int Fan, int Pump);
 
-/// <summary>Independent implementation of documented protocol facts. See docs/waterforce-x2-development.md.</summary>
+/// <summary>Independent implementation of documented protocol facts. See docs/protocol.md.</summary>
 public static class WaterforceX2Protocol
 {
     public const int InputLength = 256;

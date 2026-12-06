@@ -13,15 +13,7 @@
     <ProjectReference Include="..\FanControl.GigabyteWaterforce.csproj" />
     <Reference Include="FanControl.Plugins" HintPath="..\lib\FanControl.Plugins.dll" Private="true" />
     <None Include="Fixtures\*.hex" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="..\DiagnosticTool\FanTest.cs" Link="FanTest.cs" />
-    <Compile Include="..\DiagnosticTool\PumpTest.cs" Link="PumpTest.cs" />
-    <Compile Include="..\DiagnosticTool\Pump2800Probe.cs" Link="Pump2800Probe.cs" />
-    <Compile Include="..\DiagnosticTool\Pump3000Probe.cs" Link="Pump3000Probe.cs" />
-    <Compile Include="..\DiagnosticTool\Pump2500Probe.cs" Link="Pump2500Probe.cs" />
     <Compile Include="..\DiagnosticTool\CoolingTestSafety.cs" Link="CoolingTestSafety.cs" />
     <Compile Include="..\DiagnosticTool\CpuStartupReadiness.cs" Link="CpuStartupReadiness.cs" />
-    <Compile Include="..\DiagnosticTool\RemainingControlTest.cs" Link="RemainingControlTest.cs" />
-    <Compile Include="..\DiagnosticTool\FanRampTest.cs" Link="FanRampTest.cs" />
-    <Compile Include="..\DiagnosticTool\FanStopProbe.cs" Link="FanStopProbe.cs" />
   </ItemGroup>
 </Project>
