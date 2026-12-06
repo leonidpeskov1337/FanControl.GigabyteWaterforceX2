@@ -116,8 +116,15 @@ Live hardware scripts, all of which restore the original settings and refuse to 
 
 CI builds and tests on every PR (`Validation gate`). The release workflow on `master` tags `vX.Y.Z` and uploads the plugin zip, its checksum and the installer script.
 
-## Credits and license
+## Credits
 
-Started as a fork of [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce) by Breno Perucchi, who wrote the original plugin for the first-generation AORUS WATERFORCE X and the HID approach it uses. That plugin is the place for first-generation coolers; its code has been removed from this repository, which targets only the X II.
+- **[Breno Perucchi](https://github.com/brenoperucchi)**: wrote [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce), the original plugin for the first-generation AORUS WATERFORCE X. This project started as a fork of it and keeps its HID approach and plugin structure. Use that plugin for first-generation coolers.
+- **[RigDeck](https://github.com/gabriellaines/rigdeck)** (gabriellaines): the X II report layout, command set and the reference preset curves.
+- **[aorus-waterforce-x2-linux](https://github.com/kiwi1005/aorus-waterforce-x2-linux)** (kiwi1005): the firmware 2.x layout.
+- **[SignalRGB](https://gitlab.com/signalrgb/signal-plugins/-/merge_requests/1258) X II plugin**: the custom-mode and flat-curve write sequence.
+- **[OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/merge_requests/3224) X II support**: confirmation of the device identity and report sizes.
+- **[FanControl](https://github.com/Rem0o/FanControl.Releases)** (Rem0o): the host application and plugin API.
+- **[FanControl.DataServer](https://github.com/JesusRomero77/FanControl.DataServer)** (JesusRomero77): showed the public read-only IPC used to read the CPU temperature.
+- **[HidSharp](https://www.zer7.com/software/hidsharp)**: USB HID access.
 
-The upstream README says MIT but the repository has no `LICENSE` file, so no license is confirmed for that code and none is added here. Confirm with the original author before redistributing.
+The protocol facts were taken from these projects and checked on hardware; the code here is an independent implementation, not a copy of any of them.
