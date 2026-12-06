@@ -13,6 +13,9 @@
   <ItemGroup>
     <!-- Exclude the standalone diagnostic console app from the plugin library build -->
     <Compile Remove="DiagnosticTool\**" />
+    <Compile Remove="Tests\**" />
+    <Compile Remove=".research\**" />
+    <Compile Remove="Bootstrap\**" />
   </ItemGroup>
 
   <ItemGroup>

@@ -5,10 +5,17 @@
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- The optional IPC assembly must run on the same major runtime as installed FanControl. -->
+    <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="HidSharp" Version="2.6.4" />
+    <Reference Include="FanControl.Plugins" HintPath="..\lib\FanControl.Plugins.dll" Private="true" />
+    <PackageReference Include="HidSharp" Version="2.1.0" />
+    <Compile Include="..\Protocol\*.cs" Link="Protocol\%(Filename)%(Extension)" />
+    <Compile Include="..\Transport\*.cs" Link="Transport\%(Filename)%(Extension)" />
+    <Compile Include="..\Telemetry\*.cs" Link="Telemetry\%(Filename)%(Extension)" />
+    <Compile Include="..\Setup\X2ProfileSetup.cs" Link="Setup\X2ProfileSetup.cs" />
   </ItemGroup>
 
 </Project>

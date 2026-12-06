@@ -4,3 +4,9 @@ obj/
 .vs/
 .claude/
 PROGRESS.md
+.research/
+TestResults/
+/DiagnosticTool/*.jsonl
+.idea/
+HANDOFF-*.txt
+/DiagnosticTool/*.log
