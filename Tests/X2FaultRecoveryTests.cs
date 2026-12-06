@@ -38,6 +38,19 @@ public class X2FaultRecoveryTests
     }
 
     [Theory]
+    [InlineData(1147, 0)] [InlineData(1147, 3400)] [InlineData(2700, 2700)]
+    public void RpmGuardNeedsThreeOutOfRangeSamplesAndThenRecovers(int fan, int pump)
+    {
+        var r = new ControlRig(); using var s = new X2Session(r.Transport, allowTargetRpmControls: true); var clock = new ManualClock();
+        using var c = new X2TargetCoordinator(s, Fixture.Configuration, _ => Cpu(), clock, () => { });
+        c.RequestFan(50); Steps(c, r, clock, 30);
+        void Bad(int n) { for (int i = 0; i < n; i++) { clock.Advance(TimeSpan.FromSeconds(1)); c.Tick(new X2Rpm(fan, pump)); } }
+        Bad(2); Steps(c, r, clock, 1); Bad(2); Assert.False(c.Faulted);
+        Bad(1); Assert.True(c.Faulted); Assert.Contains("RPM guard", c.Error); Assert.Equal(4, r.FanMode);
+        Steps(c, r, clock, 61); Assert.False(c.Faulted);
+    }
+
+    [Theory]
     [InlineData(1)] [InlineData(5)] [InlineData(40)]
     public void RequestedFanSpeedNeverDropsBelowTheMinimum(float percent)
     {

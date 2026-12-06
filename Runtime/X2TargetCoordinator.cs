@@ -10,7 +10,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private sealed record Modes(CoolingMode Fan, CoolingMode Pump);
     /// <summary>A fault that can clear itself: a transient RPM report, not a thermal, telemetry or competing-controller problem.</summary>
     private sealed class RecoverableFault(string message) : IOException(message);
-    private const int LowFanSamplesToFault = 3, DeadbandRpm = 50;
+    private const int LowFanSamplesToFault = 3, RpmGuardSamplesToFault = 3, DeadbandRpm = 50;
     private static readonly TimeSpan MinWriteInterval = TimeSpan.FromSeconds(5), RecoveryDelay = TimeSpan.FromSeconds(60), RecoveryWindow = TimeSpan.FromHours(1);
     private const int MaxRecoveriesPerWindow = 3;
     private readonly object _gate = new();
@@ -31,7 +31,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private long _hotAt;
     private CpuSnapshot? _lastCpu;
     private long _lastCpuAt;
-    private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples, _fanLow;
+    private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples, _fanLow, _rpmOut;
     private long _faultAt;
     private bool _recoverable;
     private readonly Queue<long> _recoveries = new();
@@ -114,7 +114,9 @@ internal sealed class X2TargetCoordinator : IX2Controls
             catch (Exception ex) when (ex is not OperationCanceledException && !_runtime.HasOverrides && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(30))
             { Volatile.Write(ref _error, "Waiting for CPU watchdog before first control: " + ex.Message); return; }
             Observe(cancellation);
-            if (rpm.Pump is < 2250 or > 3300 || rpm.Fan > 2640) throw new IOException($"RPM guard: fan{rpm.Fan}, pump{rpm.Pump}.");
+            // One out-of-range report is not a failure: the cooler has returned pump 0 for a single sample between normal readings.
+            _rpmOut = rpm.Pump is < 2250 or > 3300 || rpm.Fan > 2640 ? _rpmOut + 1 : 0;
+            if (_rpmOut >= RpmGuardSamplesToFault) throw new RecoverableFault($"RPM guard: fan {rpm.Fan}, pump {rpm.Pump} out of range for {_rpmOut} consecutive samples.");
             // A hot CPU overrides every preset, including Zero RPM; resume only after cooling below80C.
             if (cpu.Temperature.Celsius >= 85 || _hotOverride)
             {
@@ -248,7 +250,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
             Observe(cancellation);
             if (fanTouched) VerifyCurve(CoolingChannel.Fan, cancellation);
             if (pumpTouched) VerifyCurve(CoolingChannel.Pump, cancellation);
-            _fanWritten = _pumpWritten = null; _fanConfirmed = _pumpConfirmed = _startingFromZero = _hotOverride = false; _fanLow = 0;
+            _fanWritten = _pumpWritten = null; _fanConfirmed = _pumpConfirmed = _startingFromZero = _hotOverride = false; _fanLow = _rpmOut = 0;
             Volatile.Write(ref _error, null);
             lock (_gate) { _revision++; _faulted = false; }
             _trace?.Invoke("Recovered from a transient fault; original settings restored and control resumes with the next request.");

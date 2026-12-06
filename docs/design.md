@@ -49,10 +49,11 @@ How a request reaches the cooler:
 | Mode changed behind the plugin's back, or RPM does not follow the request | fault |
 | Fan below 750 RPM for 3 consecutive samples while running, outside the 20 s grace after the plugin first touches the fan (spin-up after a stop) | fault (recoverable) |
 | Settled RPM stops following the target, or does not reach it within 20 s | fault (recoverable) |
+| Pump outside 2250–3300 RPM, or fan above 2640 RPM, for 3 consecutive samples | fault (recoverable) |
 | GCC, `AorusLcdService`, RGB Fusion, SignalRGB or OpenRGB running | plugin does not take control |
 | Model or firmware other than the reviewed ICE, model 1, firmware 2.0 | monitoring only |
 
-A fault releases the cooler to its native Turbo. Most faults latch until FanControl restarts. The two marked recoverable (a transient RPM report) clear themselves: after 60 s, with the CPU below 60 °C and no competing controller, the plugin puts the original modes and curves back and accepts requests again. After three recoveries within an hour it stays latched. The fault message includes the RPM values that caused it and the last 12 fan/pump samples, oldest first.
+A fault releases the cooler to its native Turbo. Most faults latch until FanControl restarts. Those marked recoverable (a transient RPM report) clear themselves: after 60 s, with the CPU below 60 °C and no competing controller, the plugin puts the original modes and curves back and accepts requests again. After three recoveries within an hour it stays latched. The fault message includes the RPM values that caused it and the last 12 fan/pump samples, oldest first.
 
 To limit curve rewrites, which can briefly dip the fan, a change is written only if it moves the target by 50 RPM or more and the previous write was at least 5 s ago. Zero transitions and the range ends (fan 1100 and 2400, pump 2500 and 3000) are always written. A request that was superseded while the CPU was being read is dropped instead of written stale.
 
