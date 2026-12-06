@@ -35,6 +35,10 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private long _faultAt;
     private bool _recoverable;
     private readonly Queue<long> _recoveries = new();
+    private readonly Queue<(int Fan, int Pump)> _recent = new();
+    // Lowest fan request the plugin writes. Flat 1000 RPM requests at idle were seen to stall the fan (readings of 482 and 0 RPM), so stay a little above it.
+    public const int MinFanRequest = 1100;
+    private const int RecentSampleCount = 12;
     private bool _fanConfirmed, _pumpConfirmed, _startingFromZero, _hotOverride;
     private volatile bool _faulted, _disposed;
     private string? _error;
@@ -83,11 +87,11 @@ internal sealed class X2TargetCoordinator : IX2Controls
         if (!float.IsFinite(m.Celsius) || m.Celsius <= 0 || m.Celsius > 110 || string.IsNullOrWhiteSpace(m.SensorId) || m.ObservedAt > now || now - m.ObservedAt > TimeSpan.FromSeconds(3))
             throw new IOException("CPU watchdog has missing, invalid or stale telemetry.");
     }
-    public static int FanTarget(float percent) => percent <= 0 ? 0 : Math.Clamp((int)Math.Round(percent * 24 / 25) * 25, 1000, 2400);
+    public static int FanTarget(float percent) => percent <= 0 ? 0 : Math.Clamp((int)Math.Round(percent * 24 / 25) * 25, MinFanRequest, 2400);
     public static int PumpTarget(float percent) => Math.Clamp((int)Math.Round((2500 + percent * 5) / 25) * 25, 2500, 3000);
     // The scale compensates a steady reading offset: the cooler reports scale x the request, so ask for target / scale.
-    // Requests stay inside the verified ranges, so a scale cannot push the pump below 2500 or the fan outside 1000..2400.
-    private int ScaleFan(int target) => target == 0 || _fanScale == 1.0 ? target : Math.Clamp((int)Math.Round(target / _fanScale / 25) * 25, 1000, 2400);
+    // Requests stay inside the verified ranges, so a scale cannot push the pump below 2500 or the fan outside MinFanRequest..2400.
+    private int ScaleFan(int target) => target == 0 || _fanScale == 1.0 ? target : Math.Clamp((int)Math.Round(target / _fanScale / 25) * 25, MinFanRequest, 2400);
     private int ScalePump(int target) => _pumpScale == 1.0 ? target : Math.Clamp((int)Math.Round(target / _pumpScale / 25) * 25, 2500, 3000);
     private void Observe(CancellationToken token)
     {
@@ -99,6 +103,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     {
         if (_disposed) return;
         if (_faulted) { TryRecover(cancellation); return; }
+        _recent.Enqueue((rpm.Fan, rpm.Pump)); while (_recent.Count > RecentSampleCount) _recent.Dequeue();
         float? fan, pump; long revision; lock (_gate) { fan = _fanInput; pump = _pumpInput; revision = _revision; }
         if (fan is null && pump is null && !_runtime.HasOverrides) return;
         try
@@ -150,11 +155,11 @@ internal sealed class X2TargetCoordinator : IX2Controls
             if (_fanLow >= LowFanSamplesToFault) throw new RecoverableFault($"Running fan RPM below 750 for {_fanLow} consecutive samples (fan {rpm.Fan}, pump {rpm.Pump}).");
             int? fanTarget = fan.HasValue ? FanTarget(fan.Value) : null;
             // Independent CPU guard enforces the threshold even if a host curve sends an outdated zero.
-            if (fanTarget == 0 && cpu.Temperature.Celsius >= 65) fanTarget = 1000;
+            if (fanTarget == 0 && cpu.Temperature.Celsius >= 65) fanTarget = MinFanRequest;
             if (_fanWritten.HasValue && !(stopped && fanTarget > 0)) CheckResponse(true, rpm.Fan);
             if (_pumpWritten.HasValue) CheckResponse(false, rpm.Pump);
             // Skip tiny or too-frequent curve rewrites; zero transitions and the range ends always go through.
-            bool fanSmall = fanTarget > 0 && _fanWritten > 0 && fanTarget is not (1000 or 2400)
+            bool fanSmall = fanTarget > 0 && _fanWritten > 0 && fanTarget is not (MinFanRequest or 2400)
                 && (Math.Abs(fanTarget.Value - _fanWritten!.Value) < DeadbandRpm || _clock.GetElapsedTime(_fanAt) < MinWriteInterval);
             bool needFan = fanTarget.HasValue && fanTarget != _fanWritten && !fanSmall;
             bool fanCanMove = !_fanWritten.HasValue || _fanConfirmed || stopped && fanTarget > 0;
@@ -162,13 +167,13 @@ internal sealed class X2TargetCoordinator : IX2Controls
             {
                 int next = fanTarget!.Value;
                 if (next > 0)
-                    next = !_fanWritten.HasValue || stopped ? 1500 : Math.Clamp(next, Math.Max(1000, _fanWritten.Value - 500), Math.Min(2400, _fanWritten.Value + 500));
+                    next = !_fanWritten.HasValue || stopped ? 1500 : Math.Clamp(next, Math.Max(MinFanRequest, _fanWritten.Value - 500), Math.Min(2400, _fanWritten.Value + 500));
                 bool wasStopped = stopped || rpm.Fan < 750;
                 if (_runtime.SetFan(ScaleFan(next), cancellation))
                 {
                     _fanWritten = next; _fanAt = _clock.GetTimestamp(); _fanGood = _fanBad = 0; _fanConfirmed = false; _startingFromZero = wasStopped;
                     float shown = next == fanTarget ? fan!.Value : next / 24f;
-                    if (fanTarget == 1000 && fan == 0) shown = 1000 / 24f;
+                    if (fanTarget == MinFanRequest && fan == 0) shown = MinFanRequest / 24f;
                     Volatile.Write(ref _display, _display with { Fan = shown });
                     _trace?.Invoke($"Fan nominal target{next} RPM; CPU{cpu.Temperature.Celsius:F1}C."); return;
                 }
@@ -189,8 +194,10 @@ internal sealed class X2TargetCoordinator : IX2Controls
             if (pump.HasValue && _pumpWritten.HasValue && Math.Abs(PumpTarget(pump.Value) - _pumpWritten.Value) < (PumpTarget(pump.Value) is 2500 or 3000 ? 1 : DeadbandRpm)) Volatile.Write(ref _display, _display with { Pump = pump });
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-        catch (Exception ex) { Fail(ex.Message, ex is RecoverableFault); }
+        catch (Exception ex) { Fail(ex.Message + RecentSamples(), ex is RecoverableFault); }
     }
+    // The readings leading up to a fault, oldest first, so a log shows whether the fan really stalled or a single report was off.
+    private string RecentSamples() => _recent.Count == 0 ? "" : $" Last {_recent.Count} samples (fan/pump, oldest first): {string.Join(", ", _recent.Select(r => r.Fan + "/" + r.Pump))}.";
     private void CheckResponse(bool fan, int measured)
     {
         int target = (fan ? _fanWritten : _pumpWritten)!.Value;

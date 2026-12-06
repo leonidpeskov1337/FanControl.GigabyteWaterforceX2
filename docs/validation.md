@@ -4,7 +4,7 @@ What has been tested, on what, and what has not. Design is in [design.md](design
 
 **Test unit:** AORUS WATERFORCE X II 360 ICE, firmware 2.0, FanControl 287, AMD CPU. GCC uninstalled; no other cooler software running.
 
-**Contents:** [Automated tests](#automated-tests) · [On hardware](#on-hardware) · [Failures that shaped the design](#failures-that-shaped-the-design) · [Not verified](#not-verified) · [Recovery](#recovery)
+**Contents:** [Automated tests](#automated-tests) · [On hardware](#on-hardware) · [Failures that shaped the design](#failures-that-shaped-the-design) · [Not verified](#not-verified) · [Idle fan stalls](#idle-fan-stalls) · [Recovery](#recovery)
 
 ## Automated tests
 
@@ -42,6 +42,10 @@ All of these passed.
 - Sleep/resume, USB unplug, crash, long runs. A Linux kernel patch reports the device disconnecting on resume; Windows behavior is unknown.
 - FanControl exiting while its sensor pipe fails mid-cycle can still leave the cooler in Turbo until the next start restores the saved baseline.
 - Whether the cooler's own firmware falls back safely if the host disappears. Nothing here relies on it.
+
+## Idle fan stalls
+
+On 2026-12-06 the settled-RPM fault fired twice while the fan sat at a flat 1000 RPM request near 48 °C with no writes for several minutes: measured 482 RPM at 17:26 and 0 RPM at 21:35. Each time the plugin released to Turbo and recovered after 60 s. A HID command also timed out once (18:58) and latched control until restart. Whether the fan really stalls or the cooler misreports was not established. The fan floor was raised to 1100 RPM as a mitigation, and faults now log the last 12 samples so the next one shows which it is.
 
 ## Recovery
 
