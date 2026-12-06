@@ -11,7 +11,7 @@ $setupDir = Join-Path $plugins 'GigabyteWaterforce.Setup'
 $candidateDirectory = Join-Path $root '.research\plugin-target-candidate-v2'
 $bootstrapOut = Join-Path $root 'Bootstrap\bin\Release\net9.0'
 if (-not $ApproveInstall -and -not $RollbackFrom) {
-    'PLAN ONLY: back up the installed V1 plugin, sidecar and active profile; exit FanControl gracefully (no forced kill);'
+    'PLAN ONLY: back up the installed plugin, sidecar and active profile; exit FanControl gracefully (no forced kill);'
     'install the EXACT tested V2 DLL (.research\plugin-target-candidate-v2), the unchanged HidSharp and the full Bootstrap helper output under Plugins\GigabyteWaterforce.Setup;'
     'write the first-load V2 sidecar (ControlContract X2TargetRpmV2, CpuSensorId auto, SetupSchemaVersion 0); start FanControl normally so the helper creates presets.'
     'Requires an elevated PowerShell and -CandidateDllSha256 -BootstrapDllSha256. Rollback: -RollbackFrom <backup directory>.'
@@ -45,7 +45,7 @@ if ($RollbackFrom) {
     Copy-Item -LiteralPath (Join-Path $b 'profile.json') -Destination $profilePath -Force
     if (Test-Path -LiteralPath $setupDir) { Rename-Item -LiteralPath $setupDir -NewName ('GigabyteWaterforce.Setup.rolledback-' + [DateTimeOffset]::UtcNow.ToString('yyyyMMddTHHmmss')) }
     Start-Process -FilePath $fcExe -WorkingDirectory $fcDirectory -WindowStyle Hidden | Out-Null
-    'Rolled back to the backed-up V1 installation and profile; FanControl restarted.'
+    'Rolled back to the backed-up installation and profile; FanControl restarted.'
     return
 }
 
@@ -56,7 +56,7 @@ $stagedDll = Join-Path $candidateDirectory 'FanControl.GigabyteWaterforce.dll'
 Test-Hash $stagedDll $CandidateDllSha256 'tested candidate DLL'
 Test-Hash (Join-Path $bootstrapOut 'FanControl.GigabyteWaterforce.Bootstrap.dll') $BootstrapDllSha256 'Bootstrap helper'
 if ((Get-FileHash -LiteralPath (Join-Path $candidateDirectory 'HidSharp.dll')).Hash -ne (Get-FileHash -LiteralPath $hid).Hash) { throw 'Installed HidSharp differs from the tested one.' }
-if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne '61B52C6EDC866A48789254B80B2AF541118012DF009D97C163544A3B0302F499') { throw 'Installed plugin is not the reviewed V1 build; review before installing.' }
+if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne '61B52C6EDC866A48789254B80B2AF541118012DF009D97C163544A3B0302F499') { throw 'Installed plugin is not the reviewed earlier build; review before installing.' }
 if (Test-Path -LiteralPath $setupDir) { throw 'Setup directory already exists; review before installing.' }
 $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
 if ($profile.__VERSION__ -ne '287') { throw 'Unexpected profile version.' }
@@ -83,7 +83,7 @@ catch {
     Copy-Item -LiteralPath (Join-Path $backup 'FanControl.GigabyteWaterforce.dll') -Destination $dll -Force
     Copy-Item -LiteralPath (Join-Path $backup 'FanControl.GigabyteWaterforce.json') -Destination $sidecar -Force
     Start-Process -FilePath $fcExe -WorkingDirectory $fcDirectory -WindowStyle Hidden | Out-Null
-    throw ('Install failed and V1 was restored: ' + $_.Exception.Message)
+    throw ('Install failed and the previous plugin was restored: ' + $_.Exception.Message)
 }
 Start-Process -FilePath $fcExe -WorkingDirectory $fcDirectory -WindowStyle Hidden | Out-Null
 "Installed. Backup: $backup"

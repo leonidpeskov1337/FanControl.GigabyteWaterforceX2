@@ -35,22 +35,6 @@ public class DeviceLifecycleTests
         retainedAcknowledgement?.Dispose();
     }
 
-    [Fact]
-    public async Task LegacyWorkerIgnoresX2BenchRequest()
-    {
-        var fake = new FakeDevice(WaterforceGeneration.X);
-        var token = Guid.NewGuid();
-        var plugin = new GigabyteWaterforcePlugin(null, () => fake, benchToken: token);
-        try
-        {
-            plugin.Initialize(); await fake.Updated.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.Throws<IOException>(() => X2BenchObserver.RequirePaused(token));
-            var container = new Container(); plugin.Load(container);
-            Assert.Equal(2, container.ControlSensors.Count);
-        }
-        finally { plugin.Close(); }
-    }
-
     [Theory]
     [InlineData("")] [InlineData("garbage")] [InlineData("00000000-0000-0000-0000-000000000000")]
     public void InvalidBenchTokenIsRejected(string token) => Assert.Throws<ArgumentException>(() => X2BenchObserver.ParseToken(token));
@@ -106,7 +90,6 @@ public class DeviceLifecycleTests
         Assert.Null(device.Configuration); Assert.Null(device.FanRpm); Assert.NotNull(device.LastError);
     }
     [Theory]
-    [InlineData(WaterforceGeneration.X, 1, 2)]
     [InlineData(WaterforceGeneration.X2, 0, 0)]
     public void RegistersOnlyGenuineGenerationCapabilities(WaterforceGeneration generation, int temperatures, int controls)
     {

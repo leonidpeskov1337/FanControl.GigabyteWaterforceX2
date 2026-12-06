@@ -39,7 +39,6 @@ public class GigabyteWaterforcePlugin : IPlugin2
             .Where(g => g.HasValue).ToArray();
         if (devices.Length == 0) return null;
         if (devices.Length > 1) throw new NotSupportedException("Multiple supported coolers are not supported.");
-        if (devices[0] != WaterforceGeneration.X2) return new GigabyteWaterforceDevice();
         string optionsPath = Path.ChangeExtension(typeof(GigabyteWaterforcePlugin).Assembly.Location, ".json");
         var options = X2ControlOptions.ReadOrDisabled(optionsPath, out string? warning);
         return new WaterforceX2Device(options, warning);
@@ -79,13 +78,7 @@ public class GigabyteWaterforcePlugin : IPlugin2
         if (_device is null) return;
         container.FanSensors.Add(new FanSpeedSensor(_device));
         container.FanSensors.Add(new PumpSpeedSensor(_device));
-        if (_device.Generation == WaterforceGeneration.X)
-        {
-            container.TempSensors.Add(new LiquidTemperatureSensor(_device));
-            container.ControlSensors.Add(new FanControlSensor(_device));
-            container.ControlSensors.Add(new PumpControlSensor(_device));
-        }
-        else if (_device is WaterforceX2Device x2 && x2.ExperimentalControlsEnabled)
+        if (_device is WaterforceX2Device x2 && x2.ExperimentalControlsEnabled)
         {
             container.ControlSensors.Add(new X2FanTargetSensor(x2));
             container.ControlSensors.Add(new X2PumpPresetSensor(x2));

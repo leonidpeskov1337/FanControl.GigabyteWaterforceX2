@@ -1,6 +1,6 @@
 namespace FanControl.GigabyteWaterforce.Protocol;
 
-public enum WaterforceGeneration { X, X2 }
+public enum WaterforceGeneration { X2 }
 public enum CoolingChannel : byte { Fan = 1, Pump = 2 }
 public enum CoolingMode : byte
 {
@@ -37,7 +37,6 @@ public static class WaterforceX2Protocol
     public const byte ReportId = 0x99;
     public static WaterforceGeneration? Identify(int vendor, int product) => (vendor, product) switch
     {
-        (0x1044, 0x7A4D) => WaterforceGeneration.X,
         (0x0414, 0x7A5E) => WaterforceGeneration.X2,
         _ => null
     };

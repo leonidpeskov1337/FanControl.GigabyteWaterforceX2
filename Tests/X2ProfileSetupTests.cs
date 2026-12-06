@@ -102,18 +102,15 @@ public class X2ProfileSetupTests
     }
 
     [Fact]
-    public void GraphPointFormatRemainsInvariantAndDraftCannotClaimToBeInstallable()
+    public void GraphPointFormatRemainsInvariant()
     {
         var previous = CultureInfo.CurrentCulture;
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
-            var draft = X2ProfileSetup.CreateDraft(Profile(), Cpu);
-            Assert.False(draft["Installable"]!.GetValue<bool>());
-            Assert.Null(draft["FanControl"]); // A draft is intentionally not an importable FanControl profile.
-            var points = draft["Profile"]!["FanControl"]!["FanCurves"]![2]!["Points"]!.AsArray();
+            var prepared = X2ProfileSetup.Prepare(Profile(), Cpu);
+            var points = prepared["FanControl"]!["FanCurves"]![2]!["Points"]!.AsArray();
             Assert.Equal("0,41.666666666666664", points[0]!.GetValue<string>());
-            Assert.Equal(X2ProfileSetup.RequiredControlContract, draft["RequiredControlContract"]!.GetValue<string>());
         }
         finally { CultureInfo.CurrentCulture = previous; }
     }
@@ -124,18 +121,4 @@ public class X2ProfileSetupTests
     public void ProposedMappingRejectsUnsafeTargets(CoolingChannel channel, int rpm) =>
         Assert.Throws<ArgumentOutOfRangeException>(() => X2ProfileSetup.TargetPercent(channel, rpm));
 
-    [Fact]
-    public void InstalledV1MappingCanBePreparedWithoutAddingIncompatibleCurves()
-    {
-        var source = Profile(); string original = source.ToJsonString();
-        var paired = X2ProfileSetup.PrepareCurrentSensorMapping(source);
-        Assert.Equal(original, source.ToJsonString());
-        Assert.True(JsonNode.DeepEquals(source["FanControl"]!["FanCurves"], paired["FanControl"]!["FanCurves"]));
-        Assert.True(JsonNode.DeepEquals(paired, X2ProfileSetup.PrepareCurrentSensorMapping(paired)));
-        foreach (var control in paired["FanControl"]!["Controls"]!.AsArray().Skip(1))
-        {
-            Assert.False(control!["Enable"]!.GetValue<bool>()); Assert.False(control["ManualControl"]!.GetValue<bool>());
-            Assert.Equal(0, control["ManualControlValue"]!.GetValue<int>()); Assert.Null(control["SelectedFanCurve"]);
-        }
-    }
 }

@@ -12,18 +12,6 @@ public static class X2ProfileSetup
     public const string FanId = "GigabyteWaterforce/GigabyteWaterforce/X2FanTarget";
     public const string PumpId = "GigabyteWaterforce/GigabyteWaterforce/X2PumpPreset";
 
-    // Compatible with the installed V1 DLL. No new curves or changed percentage meanings.
-    public static JsonObject PrepareCurrentSensorMapping(JsonObject original)
-    {
-        ArgumentNullException.ThrowIfNull(original);
-        if (original["__VERSION__"]?.ToString() != "287") throw new NotSupportedException("Only V287 is supported.");
-        var result = (JsonObject)original.DeepClone();
-        var controls = result["FanControl"]?["Controls"] as JsonArray ?? throw new InvalidDataException("Controls must be an array.");
-        ConfigureControl(controls, FanId, "Radiator Fan Target", "GigabyteWaterforce/GigabyteWaterforce/FanRpm", null);
-        ConfigureControl(controls, PumpId, "Pump Preset (0 Balanced / 100 Turbo)", "GigabyteWaterforce/GigabyteWaterforce/PumpRpm", null);
-        return result;
-    }
-
     public static JsonObject Prepare(JsonObject original, string cpuSensorId, bool preserveEditedPresets = false)
     {
         ArgumentNullException.ThrowIfNull(original);
@@ -100,7 +88,7 @@ public static class X2ProfileSetup
         // Activation belongs to a separately verified V2 runtime/deployment, not provisioning.
         control["Enable"] = false;
         control["ManualControl"] = false;
-        // V1 calibration/offsets and host ramp limits cannot be reused with the proposed V2 mapping.
+        // Earlier-build calibration/offsets and host ramp limits cannot be reused with the proposed V2 mapping.
         // Normalize only our two cards; leave motherboard/GPU controls and their calibration intact.
         if (defaultPreset is not null)
         {
@@ -116,7 +104,7 @@ public static class X2ProfileSetup
 
     public static double TargetPercent(CoolingChannel channel, int rpm)
     {
-        // Proposed V2 logical request contract, NOT installed V1 mapping or measured PWM.
+        // Proposed V2 logical request contract, NOT the earlier percentage mapping or measured PWM.
         if (channel == CoolingChannel.Fan && (rpm == 0 || rpm is >= 1000 and <= 2400)) return rpm / 24d;
         if (channel == CoolingChannel.Pump && rpm is >= 2500 and <= 3000) return (rpm - 2500) / 5d;
         throw new ArgumentOutOfRangeException(nameof(rpm), "Target is outside the proposed channel envelope.");
@@ -158,12 +146,4 @@ public static class X2ProfileSetup
         return curve;
     }
 
-    public static JsonObject CreateDraft(JsonObject original, string cpuSensorId) => new()
-    {
-        ["Status"] = "blocked-pending-verified-runtime",
-        ["Installable"] = false,
-        ["RequiredControlContract"] = RequiredControlContract,
-        ["Reason"] = "Installed V1 uses different percentage meanings. V2 fan stop/restart, pump targets, CPU watchdog and runtime transition handling are not verified. Do not import this draft into FanControl.",
-        ["Profile"] = Prepare(original, cpuSensorId)
-    };
 }

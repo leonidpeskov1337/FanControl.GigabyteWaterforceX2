@@ -1,6 +1,6 @@
 # FanControl.GigabyteWaterforceX2
 
-FanControl plugin for the GIGABYTE AORUS WATERFORCE X II liquid coolers. It reads fan and pump RPM and controls both from FanControl, without GIGABYTE Control Center. Developed and tested on a 360 ICE (firmware 2.0). The first-generation WATERFORCE X code path from the original plugin is kept.
+FanControl plugin for the GIGABYTE AORUS WATERFORCE X II liquid coolers. It reads fan and pump RPM and controls both from FanControl, without GIGABYTE Control Center. Developed and tested on a 360 ICE (firmware 2.0). It targets the X II only.
 
 ## What it does
 
@@ -19,7 +19,8 @@ Details: [design](docs/design.md), [protocol](docs/protocol.md), [validation rec
 |---|---|---|
 | WATERFORCE X II 360 ICE, firmware 2.0 | `0414:7A5E` | RPM and controls, tested on one unit |
 | Other X II sizes/firmware | `0414:7A5E` | RPM only; controls are not enabled |
-| WATERFORCE X240/280/360 (first generation) | `1044:7A4D` | original behavior, not retested after this fork's changes |
+
+**First-generation AORUS WATERFORCE X (`1044:7A4D`) is not supported here and this repository will not maintain it.** Use the original plugin by Breno Perucchi: [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce).
 
 Needs a FanControl build that loads .NET plugins (`IPlugin2`). Tested on version 287.
 
@@ -64,6 +65,6 @@ Live hardware scripts, all of which restore the original settings and refuse to 
 
 ## Credits and license
 
-Started as a fork of [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce) by Breno Perucchi, who wrote the original first-generation plugin and the HID approach it uses. The X II work grew into a separate project.
+Started as a fork of [FanControl.GigabyteWaterforce](https://github.com/brenoperucchi/FanControl.GigabyteWaterforce) by Breno Perucchi, who wrote the original plugin for the first-generation AORUS WATERFORCE X and the HID approach it uses. That plugin is the place for first-generation coolers; its code has been removed from this repository, which targets only the X II.
 
 The upstream README says MIT but the repository has no `LICENSE` file, so no license is confirmed for that code and none is added here. Confirm with the original author before redistributing.
