@@ -35,6 +35,9 @@ jobs:
       - run: dotnet build Bootstrap/FanControl.GigabyteWaterforce.Bootstrap.csproj -c Release --nologo -warnaserror
       - run: dotnet build DiagnosticTool/DiagnosticTool.csproj -c Release --nologo -warnaserror
       - run: dotnet test Tests/FanControl.GigabyteWaterforce.Tests.csproj -c Release --nologo
+      - name: Dry-run release packaging
+        shell: pwsh
+        run: ./.github/scripts/Package-Release.ps1 -Version 0.0.0
   # The single check the master ruleset requires.
   gate:
     name: Validation gate
