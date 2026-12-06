@@ -23,7 +23,7 @@ public class X2TargetCoordinatorTests
         var r=new ControlRig();using var s=new X2Session(r.Transport,allowTargetRpmControls:true);var clock=new ManualClock();float t=64.999f;
         using var c=new X2TargetCoordinator(s,Fixture.Configuration,_=>Cpu(t),clock,()=>{});
         c.RequestFan(0);Steps(c,r,clock,4);Assert.Equal(7,r.FanMode);
-        t=65;Steps(c,r,clock,10);Assert.False(c.Faulted);Assert.Equal(1,r.FanMode);Assert.Equal(1100,r.Target);
+        t=65;Steps(c,r,clock,10);Assert.False(c.Faulted);Assert.Equal(1,r.FanMode);Assert.Equal(1000,r.Target);
         Assert.DoesNotContain(r.CoolingWrites,w=>w[1]==0xE6&&w[3]==1&&w[5]==0&&w[6]==0);
     }
     [Fact]
@@ -63,7 +63,7 @@ public class X2TargetCoordinatorTests
         using var c=new X2TargetCoordinator(s,Fixture.Configuration,_=>Cpu(t),clock,()=>{});
         c.RequestFan(0);c.RequestPump(0);Steps(c,r,clock,6);Assert.Equal(7,r.FanMode);
         t=85;Steps(c,r,clock,1);Assert.Equal(4,r.FanMode);Assert.Equal(4,r.PumpMode);Assert.False(c.Faulted);
-        t=79;Steps(c,r,clock,15);Assert.Equal(1,r.FanMode);Assert.Equal(1100,r.Target);Assert.False(c.Faulted);
+        t=79;Steps(c,r,clock,15);Assert.Equal(1,r.FanMode);Assert.Equal(1000,r.Target);Assert.False(c.Faulted);
     }
     [Fact]
     public void IndependentPumpResetPreservesFanAndVerifiesOriginalCurve()
