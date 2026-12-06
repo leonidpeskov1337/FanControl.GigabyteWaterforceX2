@@ -26,6 +26,28 @@ public class X2FaultRecoveryTests
     }
 
     [Fact]
+    public void FaultMessageListsTheLastRpmSamples()
+    {
+        var r = new ControlRig(); using var s = new X2Session(r.Transport, allowTargetRpmControls: true); var clock = new ManualClock();
+        using var c = new X2TargetCoordinator(s, Fixture.Configuration, _ => Cpu(), clock, () => { });
+        c.RequestFan(50); Steps(c, r, clock, 30);
+        LowFan(c, r, clock, 3);
+        Assert.True(c.Faulted);
+        Assert.Contains("Last 12 samples (fan/pump, oldest first)", c.Error);
+        Assert.Contains(", 600/", c.Error);
+    }
+
+    [Theory]
+    [InlineData(1)] [InlineData(5)] [InlineData(40)]
+    public void RequestedFanSpeedNeverDropsBelowTheMinimum(float percent)
+    {
+        var r = new ControlRig(); using var s = new X2Session(r.Transport, allowTargetRpmControls: true); var clock = new ManualClock();
+        using var c = new X2TargetCoordinator(s, Fixture.Configuration, _ => Cpu(), clock, () => { });
+        c.RequestFan(percent); Steps(c, r, clock, 30);
+        Assert.Equal(X2TargetCoordinator.MinFanRequest, r.Target); Assert.False(c.Faulted);
+    }
+
+    [Fact]
     public void SmallOrFrequentFanChangesAreNotWrittenButLargeOnesAre()
     {
         var r = new ControlRig(); using var s = new X2Session(r.Transport, allowTargetRpmControls: true); var clock = new ManualClock();
