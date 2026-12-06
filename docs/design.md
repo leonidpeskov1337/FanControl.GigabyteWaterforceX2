@@ -1,78 +1,92 @@
 # Design
 
-## Components
+How the plugin is put together and why. For the protocol it speaks see [protocol.md](protocol.md); for what has been tested see [validation.md](validation.md). The preset values are in the [README](../README.md#presets-and-controls).
+
+**Contents:** [Overview](#overview) · [Controls](#controls) · [Safety](#safety) · [Restoring settings](#restoring-the-original-settings) · [Automatic setup](#automatic-setup) · [Configuration](#configuration) · [Decisions](#decisions)
+
+## Overview
+
+```
+FanControl ──Set/Reset──▶ plugin (posts a request)
+    ▲                          │
+    │ CPU temperature (IPC)    ▼
+    └──────────────── X2TargetCoordinator ──HID──▶ cooler
+                         one worker thread, owns all I/O
+```
 
 | Path | Role |
 |---|---|
 | `GigabyteWaterforcePlugin.cs`, `WaterforceX2Device.cs`, `Sensors/` | FanControl `IPlugin2`: discovery, RPM sensors, control sensors |
-| `Protocol/`, `Transport/` | Report encoding and validation; HID session with serialized I/O |
-| `Runtime/` | Target governor (`X2TargetCoordinator`), baseline store, options, known-controller guard |
-| `Telemetry/` | CPU temperature from FanControl's IPC, host sensor schedule |
-| `Setup/`, `Bootstrap/` | Profile preparation and the one-shot companion that restarts FanControl |
-| `DiagnosticTool/` | Read-only CLI plus the scripts that deploy and test against the real host |
+| `Protocol/`, `Transport/` | Report encoding and validation; HID session |
+| `Runtime/` | The target governor (`X2TargetCoordinator`), baseline store, options, competing-controller guard |
+| `Telemetry/` | CPU temperature from FanControl's IPC |
+| `Setup/`, `Bootstrap/` | Profile preparation and the helper that restarts FanControl |
+| `DiagnosticTool/` | Read-only CLI and the scripts that test against the real host |
 | `Tests/` | Mock tests; they never open the cooler |
 
-All HID traffic runs on one worker thread. FanControl's `Set` and `Reset` callbacks only post a request.
+FanControl's `Set` and `Reset` callbacks only post a request. All HID traffic happens on a single worker thread.
 
 ## Controls
 
-Two control sensors, paired to the RPM sensors by host-prefixed ids (`GigabyteWaterforce/GigabyteWaterforce/FanRpm` and `.../PumpRpm`; the host prepends the plugin name to sensor ids but takes `PairedFanSensorId` verbatim).
+Two control sensors, each paired with an RPM sensor. The paired ids are host-prefixed (`GigabyteWaterforce/GigabyteWaterforce/FanRpm`, `.../PumpRpm`) because the host prepends the plugin name to sensor ids but takes `PairedFanSensorId` verbatim.
 
-- `X2FanTarget`: percent × 24 = requested RPM, quantized to 25 RPM, so 100 % = 2400. 0 % selects the cooler's ZeroRPM mode (fans stop). Nonzero requests are clamped to 1000..2400.
-- `X2PumpPreset`: RPM = 2500 + percent × 5, so 0 % = 2500 and 100 % = 3000. The pump is never stopped.
+| Control | Id | Percent → request |
+|---|---|---|
+| Radiator Fan Target | `X2FanTarget` | percent × 24 = RPM, in steps of 25. 0 % selects the cooler's ZeroRPM mode (fans stop); any other request is clamped to 1000–2400 |
+| Pump RPM Target | `X2PumpPreset` | 2500 + percent × 5 = RPM. Never stops the pump |
 
-Fan changes write the `E6` curve first, then `E5` Customized, and later changes stay in Customized. Pump runs in Customized with a flat curve at the requested RPM.
+How a request reaches the cooler:
 
-## Presets
+1. Fan: write the `E6` curve first, then `E5` Customized. Later changes stay in Customized. Writing the curve first is what avoids the fan dip seen when entering Customized from Quiet.
+2. Pump: Customized mode with a flat curve at the requested RPM.
 
-Created in FanControl's curve list by the setup companion, named with the `Waterforce X II /` prefix. Values are requested RPM against CPU temperature, interpolated linearly.
+## Safety
 
-| Preset | 0 °C | 30 °C | 50 °C | 65 °C+ |
-|---|---:|---:|---:|---:|
-| Fans Zero RPM | stop | stop | stop | 1000 |
-| Fans Quiet | 1000 | 1000 | 1000 | 1500 |
-| Fans Balanced | 1200 | 1200 | 1400 | 1800 |
-| Fans Turbo | 2300 | 2300 | 2300 | 2400 |
-| Pump Quiet | 2500 | 2500 | 2650 | 2800 |
-| Pump Balanced | 2500 | 2500 | 2500 | 3000 |
-| Pump Turbo | 3000 | 3000 | 3000 | 3000 |
+| Condition | Response |
+|---|---|
+| CPU reading missing, invalid, or unchanged for 10 s | fault |
+| CPU ≥ 85 °C | fault |
+| Mode changed behind the plugin's back, or RPM does not follow the request | fault |
+| Fan below 750 RPM while running, outside the 20 s grace after the plugin first touches the fan (spin-up after a stop) | fault |
+| GCC, `AorusLcdService`, RGB Fusion, SignalRGB or OpenRGB running | plugin does not take control |
+| Model or firmware other than the reviewed ICE, model 1, firmware 2.0 | monitoring only |
 
-Zero RPM is a step, not a curve: below 65 °C stop, at 65 °C and above 1000 RPM. The generated trigger threshold is the double just below 65 so that the host's strict `>` comparison switches exactly at 65. Pump Quiet is this project's own curve, not a Gigabyte preset; the others follow the RigDeck reference curves. The data lives in `Protocol/X2PresetPlan.cs`.
+A fault releases the cooler to its native Turbo and latches until FanControl restarts. A request that was superseded while the CPU was being read is dropped instead of written stale.
 
-## Safety model
+The plugin never sends `E0`, `B6`, or any firmware, RGB or LCD command.
 
-- CPU temperature comes from FanControl through its public IPC. A missing, stale (unchanged for 10 s) or invalid reading counts as a fault.
-- On a fault, on CPU ≥ 85 °C, on an unexpected mode change, or on an RPM that does not match the request, the governor releases to the cooler's native Turbo and latches until restart.
-- Fan RPM below 750 while running is a fault, except during a 20 s grace after the plugin first touches the fan (spin-up after a stop).
-- Every request carries a revision; a request that was superseded while the CPU was being read is dropped, not written stale.
-- Known competing controllers (GCC, `AorusLcdService`, RGB Fusion, SignalRGB, OpenRGB) stop the plugin from taking control.
-- Only the reviewed model/firmware (ICE, model 1, firmware 2.0) gets controls. Anything else is monitoring only.
-- No `E0`, no `B6`, no firmware, RGB or LCD commands.
+## Restoring the original settings
 
-### Restoring the original settings
+On release or FanControl exit the plugin puts back the modes and curves it found at startup.
 
-On release or FanControl exit the plugin restores the modes and curves it found at startup. Because FanControl closes its IPC pipe before plugins are disposed, the CPU read at shutdown can fail; the plugin then uses a reading taken in the last 5 s if it was below 60 °C. Without one it falls back to Turbo.
+- **Shutdown CPU read.** FanControl closes its IPC pipe before it disposes plugins, so the final CPU read can fail. The plugin then accepts a reading from the last 5 s if it was below 60 °C; with none it falls back to Turbo.
+- **Baseline file.** `X2BaselineStore` saves the first clean configuration to `%ProgramData%\FanControl.GigabyteWaterforce\x2-baseline.json`. If the next start finds Turbo, Customized or ZeroRPM left over and the file has the same identity, the file is used as the restore target. Delete it to make the plugin treat whatever it finds as the original.
 
-To survive a fallback or a crash, `X2BaselineStore` saves the first non-leftover configuration to `%ProgramData%\FanControl.GigabyteWaterforce\x2-baseline.json`. If the next start finds Turbo, Customized or ZeroRPM left over and the stored baseline has the same identity, the baseline is used as the restore target. Deleting that file makes the plugin treat whatever it finds as the original.
+## Automatic setup
+
+The plugin API cannot create curves, and FanControl rewrites its profile from memory on exit, so the plugin cannot edit the profile while FanControl runs. Instead:
+
+1. On first load `Setup/X2AutomaticSetup.cs` starts the helper from `Plugins\GigabyteWaterforce.Setup\`.
+2. The helper waits for FanControl to exit gracefully and backs up the profile.
+3. It adds the seven curves and the sensor pairing (both controls off, fans Quiet and pump Balanced selected).
+4. It writes `setup-result.json` and starts FanControl once.
+
+Existing cards and curves are kept, a name conflict aborts, and running it again changes nothing.
 
 ## Configuration
 
-`FanControl.GigabyteWaterforce.json` next to the plugin DLL. Missing or malformed means monitoring only.
+`FanControl.GigabyteWaterforce.json` next to the plugin DLL. A missing or malformed file means monitoring only.
 
 | Key | Meaning |
 |---|---|
 | `EnableExperimentalX2Controls` | register the two control sensors |
-| `ControlContract` | `X2TargetRpmV2` (current governor) |
+| `ControlContract` | `X2TargetRpmV2`, the current governor |
 | `CpuSensorId` | `auto`, or a FanControl sensor id such as `/amdcpu/0/temperature/2` |
 | `HostDirectory` | FanControl install directory, if not the default |
-| `SetupSchemaVersion` | 0 on first install; the companion advances it |
+| `SetupSchemaVersion` | 0 on first install; the helper advances it |
 
-## Automatic setup
+## Decisions
 
-FanControl keeps its profile in memory and rewrites it on exit, and the plugin API cannot create curves. `Setup/X2AutomaticSetup.cs` therefore starts the helper from `Plugins\GigabyteWaterforce.Setup\`. The helper waits for FanControl to exit gracefully, backs up the profile, adds the seven curves and the sensor pairing (both controls off, fans Quiet and pump Balanced selected), writes `setup-result.json`, and starts FanControl once. Existing cards and curves are preserved, name conflicts abort, and a second run changes nothing.
-
-## Decisions worth remembering
-
-- Software curves driven by FanControl's CPU sensor, not the cooler's own temperature curves, because feeding the cooler its own temperature needs `E0`, which is deliberately never sent.
-- Pump 0 % maps to 2500 RPM instead of "off" because a stopped pump with a CPU under load is the worst failure available.
-- Scenario tests drive the saved profile and restart FanControl instead of clicking its UI, because an elevated FanControl ignores input from a non-elevated process.
+- **Software curves, not the cooler's own.** Feeding the cooler its own temperature needs `E0`, which is deliberately never sent. FanControl's CPU sensor drives the curves instead.
+- **Pump 0 % is 2500 RPM, not off.** A stopped pump under CPU load is the worst failure available.
+- **Scenario tests edit the saved profile and restart FanControl** instead of clicking its UI, because an elevated FanControl ignores input from a non-elevated process.
