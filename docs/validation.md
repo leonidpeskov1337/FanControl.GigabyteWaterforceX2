@@ -45,7 +45,7 @@ All of these passed.
 
 ## Idle fan stalls
 
-On 2026-12-06 the settled-RPM fault fired twice while the fan sat at a flat 1000 RPM request near 48 °C with no writes for several minutes: measured 482 RPM at 17:26 and 0 RPM at 21:35. Each time the plugin released to Turbo and recovered after 60 s. A HID command also timed out once (18:58) and latched control until restart. Whether the fan really stalls or the cooler misreports was not established. The fan floor was raised to 1100 RPM as a mitigation, and faults now log the last 12 samples so the next one shows which it is.
+On 2026-12-06 the settled-RPM fault fired twice while the fan sat at a flat 1000 RPM request near 48 °C with no writes for several minutes: measured 482 RPM at 17:26 and 0 RPM at 21:35. Each time the plugin released to Turbo and recovered after 60 s. A HID command also timed out once (18:58) and latched control until restart. Whether the fan really stalls or the cooler misreports was not established. A floor of 1100 RPM was tried in v0.2.1 and then withdrawn, so the minimum is 1000 RPM again; the cause is still open. Faults log the last 12 samples so the next one shows which it is.
 
 ## Single-sample pump report
 

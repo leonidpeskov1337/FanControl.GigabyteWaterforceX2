@@ -36,8 +36,8 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private bool _recoverable;
     private readonly Queue<long> _recoveries = new();
     private readonly Queue<(int Fan, int Pump)> _recent = new();
-    // Lowest fan request the plugin writes. Flat 1000 RPM requests at idle were seen to stall the fan (readings of 482 and 0 RPM), so stay a little above it.
-    public const int MinFanRequest = 1100;
+    // Lowest fan request the plugin writes.
+    public const int MinFanRequest = 1000;
     private const int RecentSampleCount = 12;
     private bool _fanConfirmed, _pumpConfirmed, _startingFromZero, _hotOverride;
     private volatile bool _faulted, _disposed;

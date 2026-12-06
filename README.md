@@ -52,8 +52,7 @@ The setup companion adds seven curves to FanControl's curve list, all named with
 | Pump Balanced | 2500 | 2500 | 2500 | 3000 |
 | Pump Turbo | 3000 | 3000 | 3000 | 3000 |
 
-- **Zero RPM** is a step, not a curve: the fans stop below 65 °C and run at 1100 RPM from 65 °C.
-- **Fan floor:** the plugin never requests less than 1100 RPM from a running fan, so the 1000 RPM points in the table are written as 1100. Flat 1000 RPM requests at idle were seen to stall the fan.
+- **Zero RPM** is a step, not a curve: the fans stop below 65 °C and run at 1000 RPM from 65 °C.
 - **Pump Quiet** is this project's own curve. The other pump and fan curves follow the reference curves of the Gigabyte presets as documented by [RigDeck](https://github.com/gabriellaines/rigdeck).
 - The first start selects fans Quiet and pump Balanced.
 
@@ -61,7 +60,7 @@ For manual control, switch a card to manual:
 
 | Card | 0 % | 100 % |
 |---|---|---|
-| Radiator Fan Target | fans stop | 2400 RPM ±100 (percent × 24, minimum running request 1100) |
+| Radiator Fan Target | fans stop | 2400 RPM ±100 (percent × 24, minimum running request 1000) |
 | Pump RPM Target | 2500 RPM | 3000 RPM (never stopped; reads higher, see below) |
 
 ### Accuracy
