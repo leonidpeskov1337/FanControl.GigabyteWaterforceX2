@@ -8,6 +8,11 @@ internal sealed class X2TargetCoordinator : IX2Controls
 {
     private sealed record Display(float? Fan, float? Pump);
     private sealed record Modes(CoolingMode Fan, CoolingMode Pump);
+    /// <summary>A fault that can clear itself: a transient RPM report, not a thermal, telemetry or competing-controller problem.</summary>
+    private sealed class RecoverableFault(string message) : IOException(message);
+    private const int LowFanSamplesToFault = 3, DeadbandRpm = 50;
+    private static readonly TimeSpan MinWriteInterval = TimeSpan.FromSeconds(5), RecoveryDelay = TimeSpan.FromSeconds(60), RecoveryWindow = TimeSpan.FromHours(1);
+    private const int MaxRecoveriesPerWindow = 3;
     private readonly object _gate = new();
     private readonly X2Session _session;
     private readonly X2TargetRuntime _runtime;
@@ -25,7 +30,10 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private long _hotAt;
     private CpuSnapshot? _lastCpu;
     private long _lastCpuAt;
-    private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples;
+    private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples, _fanLow;
+    private long _faultAt;
+    private bool _recoverable;
+    private readonly Queue<long> _recoveries = new();
     private bool _fanConfirmed, _pumpConfirmed, _startingFromZero, _hotOverride;
     private volatile bool _faulted, _disposed;
     private string? _error;
@@ -81,7 +89,8 @@ internal sealed class X2TargetCoordinator : IX2Controls
     }
     public void Tick(X2Rpm rpm, CancellationToken cancellation = default)
     {
-        if (_faulted || _disposed) return;
+        if (_disposed) return;
+        if (_faulted) { TryRecover(cancellation); return; }
         float? fan, pump; long revision; lock (_gate) { fan = _fanInput; pump = _pumpInput; revision = _revision; }
         if (fan is null && pump is null && !_runtime.HasOverrides) return;
         try
@@ -128,13 +137,18 @@ internal sealed class X2TargetCoordinator : IX2Controls
             // Right after the coordinator starts, the fan may still be spinning up from a previous stop (about 6 s before RPM rises).
             // Until we have written anything, allow that for a bounded grace period; a fan that stays low is still a fault.
             bool startupGrace = !_runtime.FanTouched && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(20);
-            if (rpm.Fan < 750 && !stopped && !starting && !startupGrace) throw new IOException("Running fan RPM below750.");
+            // One low report is not a stall: curve writes can dip the fan briefly. Require consecutive low samples.
+            _fanLow = rpm.Fan < 750 && !stopped && !starting && !startupGrace ? _fanLow + 1 : 0;
+            if (_fanLow >= LowFanSamplesToFault) throw new RecoverableFault($"Running fan RPM below 750 for {_fanLow} consecutive samples (fan {rpm.Fan}, pump {rpm.Pump}).");
             int? fanTarget = fan.HasValue ? FanTarget(fan.Value) : null;
             // Independent CPU guard enforces the threshold even if a host curve sends an outdated zero.
             if (fanTarget == 0 && cpu.Temperature.Celsius >= 65) fanTarget = 1000;
             if (_fanWritten.HasValue && !(stopped && fanTarget > 0)) CheckResponse(true, rpm.Fan);
             if (_pumpWritten.HasValue) CheckResponse(false, rpm.Pump);
-            bool needFan = fanTarget.HasValue && fanTarget != _fanWritten;
+            // Skip tiny or too-frequent curve rewrites; zero transitions and the range ends always go through.
+            bool fanSmall = fanTarget > 0 && _fanWritten > 0 && fanTarget is not (1000 or 2400)
+                && (Math.Abs(fanTarget.Value - _fanWritten!.Value) < DeadbandRpm || _clock.GetElapsedTime(_fanAt) < MinWriteInterval);
+            bool needFan = fanTarget.HasValue && fanTarget != _fanWritten && !fanSmall;
             bool fanCanMove = !_fanWritten.HasValue || _fanConfirmed || stopped && fanTarget > 0;
             if (needFan && fanCanMove && !Superseded(revision))
             {
@@ -154,18 +168,20 @@ internal sealed class X2TargetCoordinator : IX2Controls
             if (pump.HasValue && (!_pumpWritten.HasValue || _pumpConfirmed) && !Superseded(revision))
             {
                 int target = PumpTarget(pump.Value);
-                if (target != _pumpWritten && _runtime.SetPump(target, cancellation))
+                bool pumpSmall = _pumpWritten.HasValue && target is not (2500 or 3000)
+                    && (Math.Abs(target - _pumpWritten.Value) < DeadbandRpm || _clock.GetElapsedTime(_pumpAt) < MinWriteInterval);
+                if (target != _pumpWritten && !pumpSmall && _runtime.SetPump(target, cancellation))
                 {
                     _pumpWritten = target; _pumpAt = _clock.GetTimestamp(); _pumpGood = _pumpBad = 0; _pumpConfirmed = false;
                     Volatile.Write(ref _display, _display with { Pump = pump }); _trace?.Invoke($"Pump nominal target{target} RPM."); return;
                 }
             }
             // Coalesced inputs in the same25-RPM bin are accepted without a redundant USB write.
-            if (fan.HasValue && fanTarget == _fanWritten && !(fan == 0 && fanTarget > 0)) Volatile.Write(ref _display, _display with { Fan = fan });
-            if (pump.HasValue && PumpTarget(pump.Value) == _pumpWritten) Volatile.Write(ref _display, _display with { Pump = pump });
+            if (fan.HasValue && (fanTarget == _fanWritten || fanSmall) && !(fan == 0 && fanTarget > 0)) Volatile.Write(ref _display, _display with { Fan = fan });
+            if (pump.HasValue && _pumpWritten.HasValue && Math.Abs(PumpTarget(pump.Value) - _pumpWritten.Value) < (PumpTarget(pump.Value) is 2500 or 3000 ? 1 : DeadbandRpm)) Volatile.Write(ref _display, _display with { Pump = pump });
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-        catch (Exception ex) { Fail(ex.Message); }
+        catch (Exception ex) { Fail(ex.Message, ex is RecoverableFault); }
     }
     private void CheckResponse(bool fan, int measured)
     {
@@ -175,8 +191,8 @@ internal sealed class X2TargetCoordinator : IX2Controls
         if (fan) { _fanGood = matches ? _fanGood + 1 : 0; _fanBad = matches ? 0 : _fanBad + 1; _fanConfirmed |= _fanGood >= 3; }
         else { _pumpGood = matches ? _pumpGood + 1 : 0; _pumpBad = matches ? 0 : _pumpBad + 1; _pumpConfirmed |= _pumpGood >= 3; }
         bool confirmed = fan ? _fanConfirmed : _pumpConfirmed;
-        if (!confirmed && _clock.GetElapsedTime(fan ? _fanAt : _pumpAt) > TimeSpan.FromSeconds(20)) throw new IOException("Target RPM response deadline exceeded.");
-        if (confirmed && (fan ? _fanBad : _pumpBad) >= 3) throw new IOException("Settled RPM no longer follows the nominal target.");
+        if (!confirmed && _clock.GetElapsedTime(fan ? _fanAt : _pumpAt) > TimeSpan.FromSeconds(20)) throw new RecoverableFault($"Target RPM response deadline exceeded (target {target}, measured {measured}).");
+        if (confirmed && (fan ? _fanBad : _pumpBad) >= 3) throw new RecoverableFault($"Settled RPM no longer follows the nominal target (target {target}, measured {measured}).");
     }
     private void VerifyCurve(CoolingChannel channel, CancellationToken token)
     {
@@ -184,16 +200,51 @@ internal sealed class X2TargetCoordinator : IX2Controls
         Observe(token);
         if (!curve.SequenceEqual(channel == CoolingChannel.Fan ? _original.FanCurve : _original.PumpCurve)) throw new IOException("Original curve restoration readback mismatch.");
     }
-    public void Fail(string reason)
+    public void Fail(string reason) => Fail(reason, false);
+    private void Fail(string reason, bool recoverable)
     {
-        if (_faulted || _disposed) return; _faulted = true; lock (_gate) { _fanInput = _pumpInput = null; }
+        if (_faulted || _disposed) return; _faulted = true; _faultAt = _clock.GetTimestamp(); _recoverable = recoverable; lock (_gate) { _fanInput = _pumpInput = null; }
         string recovery = "No override had been applied.";
         if (_runtime.HasOverrides)
         {
             try { _runtime.EmergencyTurbo(); Observe(default); recovery = "Native fan/pump Turbo requested and read back."; }
             catch (Exception ex) { recovery = "SAFE TURBO UNCONFIRMED: " + ex.Message; }
         }
-        Volatile.Write(ref _display, new(null, null)); Volatile.Write(ref _error, reason + " " + recovery + " Control fault latched; monitoring continues."); _trace?.Invoke(Error!);
+        Volatile.Write(ref _display, new(null, null));
+        Volatile.Write(ref _error, reason + " " + recovery + (recoverable ? " Control paused; it will retry after the cooler has settled." : " Control fault latched; monitoring continues.")); _trace?.Invoke(Error!);
+    }
+    /// <summary>After a transient fault, hand the cooler back to its original settings and accept requests again.</summary>
+    private void TryRecover(CancellationToken cancellation)
+    {
+        if (!_recoverable || _clock.GetElapsedTime(_faultAt) < RecoveryDelay) return;
+        while (_recoveries.Count > 0 && _clock.GetElapsedTime(_recoveries.Peek()) > RecoveryWindow) _recoveries.Dequeue();
+        if (_recoveries.Count >= MaxRecoveriesPerWindow)
+        {
+            _recoverable = false; Volatile.Write(ref _error, "Repeated faults: control stays off until FanControl restarts."); _trace?.Invoke(Error!); return;
+        }
+        try
+        {
+            _conflictCheck();
+            var cpu = _readCpu(cancellation); ValidateCpu(cpu);
+            if (cpu.Temperature.Celsius >= 60) return;
+            _recoveries.Enqueue(_clock.GetTimestamp());
+            bool fanTouched = _runtime.FanTouched, pumpTouched = _runtime.PumpTouched;
+            if (_runtime.HasOverrides) _runtime.Restore();
+            Observe(cancellation);
+            if (fanTouched) VerifyCurve(CoolingChannel.Fan, cancellation);
+            if (pumpTouched) VerifyCurve(CoolingChannel.Pump, cancellation);
+            _fanWritten = _pumpWritten = null; _fanConfirmed = _pumpConfirmed = _startingFromZero = _hotOverride = false; _fanLow = 0;
+            Volatile.Write(ref _error, null);
+            lock (_gate) { _revision++; _faulted = false; }
+            _trace?.Invoke("Recovered from a transient fault; original settings restored and control resumes with the next request.");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            _faultAt = _clock.GetTimestamp();
+            try { if (_runtime.HasOverrides) { _runtime.EmergencyTurbo(); Observe(default); } } catch { }
+            Volatile.Write(ref _error, "Recovery failed: " + ex.Message); _trace?.Invoke(Error!);
+        }
     }
     public void Dispose()
     {

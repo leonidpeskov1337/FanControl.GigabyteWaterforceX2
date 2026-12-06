@@ -36,6 +36,7 @@ All of these passed.
 
 ## Not verified
 
+- The fan-guard debounce, write deadband and fault recovery added after the 16:17 fault (see the log) are covered by unit tests only; they have not been run on the cooler yet.
 - The exact 65 °C Zero RPM switch on hardware. A heat test only showed the 1000 RPM request at 76.9 °C because the host was starved of CPU; the boundary is covered by unit tests only.
 - Other X II sizes and firmware versions.
 - Sleep/resume, USB unplug, crash, long runs. A Linux kernel patch reports the device disconnecting on resume; Windows behavior is unknown.
