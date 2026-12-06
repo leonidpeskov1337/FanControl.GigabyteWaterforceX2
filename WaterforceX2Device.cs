@@ -104,7 +104,9 @@ public sealed class WaterforceX2Device : IWaterforceDevice
                         // Only the real HID path persists a baseline; injected test sessions never touch the machine.
                         var baseline = X2BaselineStore.Choose(configuration, _sessionFactory is null ? X2BaselineStore.DefaultPath : null, message => ControlTrace?.Invoke(message));
                         Volatile.Write(ref _controls, new X2TargetCoordinator(_session, configuration, ReadHostCpu, _clock,
-                            _controlConflictCheck, message => ControlTrace?.Invoke(message), baseline));
+                            _controlConflictCheck, message => ControlTrace?.Invoke(message), baseline, _controlOptions.FanScale, _controlOptions.PumpScale));
+                        if (_controlOptions.FanScale != 1.0 || _controlOptions.PumpScale != 1.0)
+                            ControlTrace?.Invoke($"Calibration active: FanScale {_controlOptions.FanScale}, PumpScale {_controlOptions.PumpScale}.");
                     }
                     else Volatile.Write(ref _controls, new X2ControlCoordinator(_session, configuration, _clock,
                         _controlConflictCheck, message => ControlTrace?.Invoke(message)));

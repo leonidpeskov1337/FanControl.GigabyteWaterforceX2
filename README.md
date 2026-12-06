@@ -69,6 +69,12 @@ Targets are requests, not exact speeds.
 
 - **Fans:** expect the measured speed to settle within about ±100 RPM of the request at low and medium speeds. Gigabyte rates the fans at ±10 %, so at the top of the range the spread can reach about ±240 RPM.
 - **Pump:** the reading runs higher than the request. With requests of 2500–2700 RPM the pump reported roughly 2900–3000 RPM. Treat the pump numbers as a relative setting, not an absolute speed; Gigabyte rates the pump at 2500–3000 RPM ±10 %.
+- **Calibration (optional):** if your cooler reads consistently high or low, set `FanScale` and/or `PumpScale` in `FanControl.GigabyteWaterforce.json` (0.8–1.25, default 1.0). The plugin then requests `target / scale`.
+  1. Note a few requested targets from FanControl's `log.txt` (lines like `Pump nominal target2650 RPM`).
+  2. Read the settled RPM at the same time; scale = average reading ÷ requested target. Example: a request of 2650 that reads about 2830 gives `PumpScale` 1.07.
+  3. Add `"PumpScale": 1.07` to the file and restart FanControl.
+
+  The pump request cannot go below 2500 RPM, so a scale only corrects the pump above about 2675 RPM. It removes a steady offset, not the wobble between samples.
 - The plugin checks a reading against the target with a tolerance of at least ±100 RPM for the fans, and flags a fault if the settled speed stops following the request.
 
 ## Support
