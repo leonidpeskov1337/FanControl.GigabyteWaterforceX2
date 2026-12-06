@@ -1,0 +1,48 @@
+name: CI
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    name: Conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Check PR title and commits
+        shell: pwsh
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: ./.github/scripts/Check-PullRequest.ps1 -Title $env:PR_TITLE -BaseSha '${{ github.event.pull_request.base.sha }}' -HeadSha '${{ github.event.pull_request.head.sha }}'
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '9.0.x' }
+      - run: dotnet build FanControl.GigabyteWaterforce.csproj -c Release --nologo -warnaserror
+      - run: dotnet build Bootstrap/FanControl.GigabyteWaterforce.Bootstrap.csproj -c Release --nologo -warnaserror
+      - run: dotnet build DiagnosticTool/DiagnosticTool.csproj -c Release --nologo -warnaserror
+      - run: dotnet test Tests/FanControl.GigabyteWaterforce.Tests.csproj -c Release --nologo
+  # The single check the master ruleset requires.
+  gate:
+    name: Validation gate
+    if: always()
+    needs: [policy, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass
+        run: |
+          [ "${{ needs.build.result }}" = success ] || exit 1
+          [ "${{ needs.policy.result }}" = success ] || [ "${{ github.event_name }}" != pull_request ] || exit 1
