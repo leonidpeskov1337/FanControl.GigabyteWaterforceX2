@@ -4,7 +4,7 @@ What has been tested, on what, and what has not. Design is in [design.md](design
 
 **Test unit:** AORUS WATERFORCE X II 360 ICE, firmware 2.0, FanControl 287, AMD CPU. GCC uninstalled; no other cooler software running.
 
-**Contents:** [Automated tests](#automated-tests) · [On hardware](#on-hardware) · [Failures that shaped the design](#failures-that-shaped-the-design) · [Not verified](#not-verified) · [Idle fan stalls](#idle-fan-stalls) · [Single-sample pump report](#single-sample-pump-report) · [Recovery](#recovery)
+**Contents:** [Automated tests](#automated-tests) · [On hardware](#on-hardware) · [Failures that shaped the design](#failures-that-shaped-the-design) · [Not verified](#not-verified) · [Idle fan stalls](#idle-fan-stalls) · [Single-sample pump report](#single-sample-pump-report) · [False readings](#false-readings-without-any-command) · [Recovery](#recovery)
 
 ## Automated tests
 
@@ -49,7 +49,11 @@ On 2026-12-06 the settled-RPM fault fired twice while the fan sat at a flat 1000
 
 ## Single-sample pump report
 
-On 2026-12-06 at 23:34 (v0.2.1) the cooler reported pump 0 RPM for one sample between steady readings of 2660–2740 RPM, with a normal fan. The RPM guard acted on that single sample and latched, leaving the cooler in Turbo until restart. It now needs 3 consecutive out-of-range samples and recovers like the other transient faults. The change is covered by unit tests only.
+On 2026-12-06 at 23:34 (v0.2.1) the cooler reported pump 0 RPM for one sample between steady readings of 2660–2740 RPM, with a normal fan. The RPM guard acted on that single sample and latched, leaving the cooler in Turbo until restart. v0.2.2 changed it to need 3 consecutive out-of-range samples and to recover like the other transient faults.
+
+## False readings without any command
+
+On 2026-12-07 the cooler was recorded for 58 minutes with FanControl closed, in its own Quiet fan and Balanced pump modes, with read queries only (3235 samples). The fan reading jumped four times while the pump stayed steady: 1772, 366, 442, and one burst of 1770, 457, 0, 271 RPM, each time back near 1100 RPM within about 2 s. A real stop takes several seconds to spin up again, so these are taken to be false readings. No pump zeros and no timeouts occurred in that hour. The thresholds were raised from 3 to 10 samples and command timeouts made recoverable; both changes are covered by unit tests only.
 
 ## Recovery
 
