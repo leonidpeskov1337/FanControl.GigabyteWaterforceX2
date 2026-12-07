@@ -34,6 +34,8 @@ public sealed class WaterforceX2Device : IWaterforceDevice
         return _resolvedCpu.Read(token);
     }
     private volatile bool _controlFaulted;
+    private const int MaxTimeoutsInARow = 5;
+    private int _timeoutsInARow;
     private string? _controlFaultError;
     public WaterforceX2Device() : this(null, TimeProvider.System) { }
     internal WaterforceX2Device(X2ControlOptions options, string? warning) : this(null, TimeProvider.System, options)
@@ -129,6 +131,7 @@ public sealed class WaterforceX2Device : IWaterforceDevice
         try
         {
             var rpm = WaterforceX2Protocol.ParseRpm(_session.Query(0xDA, cancellation: cancellation));
+            _timeoutsInARow = 0;
             Volatile.Write(ref _reading, new(rpm, _clock.GetTimestamp()));
             var controls = Volatile.Read(ref _controls);
             controls?.Tick(rpm, cancellation);
@@ -138,12 +141,21 @@ public sealed class WaterforceX2Device : IWaterforceDevice
             return true;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+        // A missed reply keeps the session, so the governor can release to Turbo and recover. A cooler that stays silent is reconnected below.
+        catch (TimeoutException ex) when (Volatile.Read(ref _controls) is X2TargetCoordinator && ++_timeoutsInARow < MaxTimeoutsInARow)
+        {
+            var governor = (X2TargetCoordinator)Volatile.Read(ref _controls)!;
+            governor.FailTransient("Cooler did not answer: " + ex.Message);
+            _controlFaulted = true; _controlFaultError = governor.Error;
+            LastError = _controlFaultError; Volatile.Write(ref _reading, null); return true;
+        }
         catch (Exception ex)
         {
             var controls = Volatile.Read(ref _controls);
             if (controls is not null)
             {
-                controls.Fail(ex.Message); _controlFaulted = true; _controlFaultError = controls.Error;
+                controls.Fail(ex.Message); _controlFaulted = true;
+                _controlFaultError = _timeoutsInARow >= MaxTimeoutsInARow ? "The cooler stopped answering; control stays off until FanControl restarts." : controls.Error;
             }
             LastError = _controlFaultError ?? ex.Message; Volatile.Write(ref _reading, null); return false;
         }

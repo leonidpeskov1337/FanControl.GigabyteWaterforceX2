@@ -10,7 +10,9 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private sealed record Modes(CoolingMode Fan, CoolingMode Pump);
     /// <summary>A fault that can clear itself: a transient RPM report, not a thermal, telemetry or competing-controller problem.</summary>
     private sealed class RecoverableFault(string message) : IOException(message);
-    private const int LowFanSamplesToFault = 3, RpmGuardSamplesToFault = 3, DeadbandRpm = 50;
+    private const int DeadbandRpm = 50;
+    // The cooler returns bursts of false RPM values for a few seconds, also with no commands sent, so a reading must stay bad this long.
+    public const int BadSamplesToFault = 10;
     private static readonly TimeSpan MinWriteInterval = TimeSpan.FromSeconds(5), RecoveryDelay = TimeSpan.FromSeconds(60), RecoveryWindow = TimeSpan.FromHours(1);
     private const int MaxRecoveriesPerWindow = 3;
     private readonly object _gate = new();
@@ -33,7 +35,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     private long _lastCpuAt;
     private int _fanGood, _pumpGood, _fanBad, _pumpBad, _coolSamples, _fanLow, _rpmOut;
     private long _faultAt;
-    private bool _recoverable;
+    private bool _recoverable, _turboPending;
     private readonly Queue<long> _recoveries = new();
     private readonly Queue<(int Fan, int Pump)> _recent = new();
     // Lowest fan request the plugin writes.
@@ -102,7 +104,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
     public void Tick(X2Rpm rpm, CancellationToken cancellation = default)
     {
         if (_disposed) return;
-        if (_faulted) { TryRecover(cancellation); return; }
+        if (_faulted) { if (!_turboPending || ConfirmTurbo()) TryRecover(cancellation); return; }
         _recent.Enqueue((rpm.Fan, rpm.Pump)); while (_recent.Count > RecentSampleCount) _recent.Dequeue();
         float? fan, pump; long revision; lock (_gate) { fan = _fanInput; pump = _pumpInput; revision = _revision; }
         if (fan is null && pump is null && !_runtime.HasOverrides) return;
@@ -110,13 +112,18 @@ internal sealed class X2TargetCoordinator : IX2Controls
         {
             cancellation.ThrowIfCancellationRequested(); _conflictCheck();
             CpuSnapshot cpu;
-            try { cpu = _readCpu(cancellation); ValidateCpu(cpu); _lastCpu = cpu; _lastCpuAt = _clock.GetTimestamp(); }
+            try
+            {
+                // A CPU telemetry timeout is not a cooler timeout: it must not become a recoverable fault.
+                try { cpu = _readCpu(cancellation); } catch (TimeoutException ex) { throw new IOException(ex.Message, ex); }
+                ValidateCpu(cpu); _lastCpu = cpu; _lastCpuAt = _clock.GetTimestamp();
+            }
             catch (Exception ex) when (ex is not OperationCanceledException && !_runtime.HasOverrides && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(30))
             { Volatile.Write(ref _error, "Waiting for CPU watchdog before first control: " + ex.Message); return; }
             Observe(cancellation);
             // One out-of-range report is not a failure: the cooler has returned pump 0 for a single sample between normal readings.
             _rpmOut = rpm.Pump is < 2250 or > 3300 || rpm.Fan > 2640 ? _rpmOut + 1 : 0;
-            if (_rpmOut >= RpmGuardSamplesToFault) throw new RecoverableFault($"RPM guard: fan {rpm.Fan}, pump {rpm.Pump} out of range for {_rpmOut} consecutive samples.");
+            if (_rpmOut >= BadSamplesToFault) throw new RecoverableFault($"RPM guard: fan {rpm.Fan}, pump {rpm.Pump} out of range for {_rpmOut} consecutive samples.");
             // A hot CPU overrides every preset, including Zero RPM; resume only after cooling below80C.
             if (cpu.Temperature.Celsius >= 85 || _hotOverride)
             {
@@ -128,7 +135,8 @@ internal sealed class X2TargetCoordinator : IX2Controls
                     Volatile.Write(ref _display, new(100, 100)); Volatile.Write(ref _error, "CPU thermal override: native fan/pump Turbo.");
                     _trace?.Invoke(Error!);
                 }
-                if (rpm.Fan < 750 && _clock.GetElapsedTime(_hotAt) > TimeSpan.FromSeconds(8)) throw new IOException("Native Turbo fan restart was not confirmed.");
+                _fanLow = rpm.Fan < 750 && _clock.GetElapsedTime(_hotAt) > TimeSpan.FromSeconds(8) ? _fanLow + 1 : 0;
+                if (_fanLow >= BadSamplesToFault) throw new IOException("Native Turbo fan restart was not confirmed.");
                 _coolSamples = cpu.Temperature.Celsius < 80 ? _coolSamples + 1 : 0;
                 if (_coolSamples < 5) return;
                 _hotOverride = false; _trace?.Invoke("CPU cooled; resuming requested targets.");
@@ -154,7 +162,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
             bool startupGrace = !_runtime.FanTouched && _clock.GetElapsedTime(_created) < TimeSpan.FromSeconds(20);
             // One low report is not a stall: curve writes can dip the fan briefly. Require consecutive low samples.
             _fanLow = rpm.Fan < 750 && !stopped && !starting && !startupGrace ? _fanLow + 1 : 0;
-            if (_fanLow >= LowFanSamplesToFault) throw new RecoverableFault($"Running fan RPM below 750 for {_fanLow} consecutive samples (fan {rpm.Fan}, pump {rpm.Pump}).");
+            if (_fanLow >= BadSamplesToFault) throw new RecoverableFault($"Running fan RPM below 750 for {_fanLow} consecutive samples (fan {rpm.Fan}, pump {rpm.Pump}).");
             int? fanTarget = fan.HasValue ? FanTarget(fan.Value) : null;
             // Independent CPU guard enforces the threshold even if a host curve sends an outdated zero.
             if (fanTarget == 0 && cpu.Temperature.Celsius >= 65) fanTarget = MinFanRequest;
@@ -196,7 +204,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
             if (pump.HasValue && _pumpWritten.HasValue && Math.Abs(PumpTarget(pump.Value) - _pumpWritten.Value) < (PumpTarget(pump.Value) is 2500 or 3000 ? 1 : DeadbandRpm)) Volatile.Write(ref _display, _display with { Pump = pump });
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-        catch (Exception ex) { Fail(ex.Message + RecentSamples(), ex is RecoverableFault); }
+        catch (Exception ex) { Fail(ex.Message + RecentSamples(), ex is RecoverableFault or TimeoutException); }
     }
     // The readings leading up to a fault, oldest first, so a log shows whether the fan really stalled or a single report was off.
     private string RecentSamples() => _recent.Count == 0 ? "" : $" Last {_recent.Count} samples (fan/pump, oldest first): {string.Join(", ", _recent.Select(r => r.Fan + "/" + r.Pump))}.";
@@ -209,7 +217,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
         else { _pumpGood = matches ? _pumpGood + 1 : 0; _pumpBad = matches ? 0 : _pumpBad + 1; _pumpConfirmed |= _pumpGood >= 3; }
         bool confirmed = fan ? _fanConfirmed : _pumpConfirmed;
         if (!confirmed && _clock.GetElapsedTime(fan ? _fanAt : _pumpAt) > TimeSpan.FromSeconds(20)) throw new RecoverableFault($"Target RPM response deadline exceeded (target {target}, measured {measured}).");
-        if (confirmed && (fan ? _fanBad : _pumpBad) >= 3) throw new RecoverableFault($"Settled RPM no longer follows the nominal target (target {target}, measured {measured}).");
+        if (confirmed && (fan ? _fanBad : _pumpBad) >= BadSamplesToFault) throw new RecoverableFault($"Settled RPM no longer follows the nominal target (target {target}, measured {measured}).");
     }
     private void VerifyCurve(CoolingChannel channel, CancellationToken token)
     {
@@ -218,6 +226,14 @@ internal sealed class X2TargetCoordinator : IX2Controls
         if (!curve.SequenceEqual(channel == CoolingChannel.Fan ? _original.FanCurve : _original.PumpCurve)) throw new IOException("Original curve restoration readback mismatch.");
     }
     public void Fail(string reason) => Fail(reason, false);
+    /// <summary>The cooler missed a reply: release to Turbo and try again later.</summary>
+    public void FailTransient(string reason) => Fail(reason + RecentSamples(), true);
+    // Turbo could not be confirmed when the fault happened (the cooler was not answering): repeat it until it reads back.
+    private bool ConfirmTurbo()
+    {
+        try { _runtime.EmergencyTurbo(); Observe(default); _turboPending = false; _trace?.Invoke("Native fan/pump Turbo confirmed after the cooler answered again."); return true; }
+        catch (Exception) { return false; }
+    }
     private void Fail(string reason, bool recoverable)
     {
         if (_faulted || _disposed) return; _faulted = true; _faultAt = _clock.GetTimestamp(); _recoverable = recoverable; lock (_gate) { _fanInput = _pumpInput = null; }
@@ -225,7 +241,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
         if (_runtime.HasOverrides)
         {
             try { _runtime.EmergencyTurbo(); Observe(default); recovery = "Native fan/pump Turbo requested and read back."; }
-            catch (Exception ex) { recovery = "SAFE TURBO UNCONFIRMED: " + ex.Message; }
+            catch (Exception ex) { _turboPending = true; recovery = "SAFE TURBO UNCONFIRMED: " + ex.Message; }
         }
         Volatile.Write(ref _display, new(null, null));
         Volatile.Write(ref _error, reason + " " + recovery + (recoverable ? " Control paused; it will retry after the cooler has settled." : " Control fault latched; monitoring continues.")); _trace?.Invoke(Error!);
@@ -259,7 +275,7 @@ internal sealed class X2TargetCoordinator : IX2Controls
         catch (Exception ex)
         {
             _faultAt = _clock.GetTimestamp();
-            try { if (_runtime.HasOverrides) { _runtime.EmergencyTurbo(); Observe(default); } } catch { }
+            try { if (_runtime.HasOverrides) { _runtime.EmergencyTurbo(); Observe(default); } } catch { _turboPending = true; }
             Volatile.Write(ref _error, "Recovery failed: " + ex.Message); _trace?.Invoke(Error!);
         }
     }
