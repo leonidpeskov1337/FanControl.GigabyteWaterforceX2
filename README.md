@@ -143,3 +143,9 @@ CI builds and tests on every PR (`Validation gate`). The release workflow on `ma
 - **[Claude](https://claude.com/claude-code)** (Anthropic): helped develop this plugin.
 
 The protocol facts were taken from these projects and checked on hardware; the code here is an independent implementation, not a copy of any of them.
+
+## License
+
+[MIT](LICENSE). The software is provided as is, without any warranty: there is no guarantee that it works on your hardware or keeps it cool. It controls a CPU cooler and has been tested on one unit only, so you use it at your own risk and should keep an eye on your temperatures. This project is not affiliated with or endorsed by GIGABYTE.
+
+Third-party components, such as HidSharp and the FanControl plugin API library, keep their own licenses.
