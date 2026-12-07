@@ -140,5 +140,6 @@ CI builds and tests on every PR (`Validation gate`). The release workflow on `ma
 - **[FanControl](https://github.com/Rem0o/FanControl.Releases)** (Rem0o): the host application and plugin API.
 - **[FanControl.DataServer](https://github.com/JesusRomero77/FanControl.DataServer)** (JesusRomero77): showed the public read-only IPC used to read the CPU temperature.
 - **[HidSharp](https://www.zer7.com/software/hidsharp)**: USB HID access.
+- **[Claude](https://claude.com/claude-code)** (Anthropic): helped develop this plugin.
 
 The protocol facts were taken from these projects and checked on hardware; the code here is an independent implementation, not a copy of any of them.
