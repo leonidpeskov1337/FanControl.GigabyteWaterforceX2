@@ -53,7 +53,7 @@ On 2026-12-06 at 23:34 (v0.2.1) the cooler reported pump 0 RPM for one sample be
 
 ## False readings without any command
 
-On 2026-12-07 the cooler was recorded for 58 minutes with FanControl closed, in its own Quiet fan and Balanced pump modes, with read queries only (3235 samples). The fan reading jumped four times while the pump stayed steady: 1772, 366, 442, and one burst of 1770, 457, 0, 271 RPM, each time back near 1100 RPM within about 2 s. A real stop takes several seconds to spin up again, so these are taken to be false readings. No pump zeros and no timeouts occurred in that hour. The thresholds were raised from 3 to 10 samples and command timeouts made recoverable; both changes are covered by unit tests only.
+On 2026-12-07 the cooler was recorded for 64 minutes with FanControl closed, in its own Quiet fan and Balanced pump modes, with read queries only (3600 samples). The fan reading jumped four times while the pump stayed steady: 1772, 366, 442, and one burst of 1770, 457, 0, 271 RPM, each time back near 1100 RPM within about 2 s. A real stop takes several seconds to spin up again, so these are taken to be false readings. Near the end (22:25 local) the pump read 0 RPM for 3 samples between readings of 2977 and 2917 RPM while the fan stayed steady; under the earlier 3-sample rule that alone would have faulted. No timeouts occurred. The thresholds were raised from 3 to 10 samples and command timeouts made recoverable; both changes are covered by unit tests only.
 
 ## Recovery
 
